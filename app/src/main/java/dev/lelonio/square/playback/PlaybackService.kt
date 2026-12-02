@@ -219,8 +219,7 @@ class PlaybackService : MediaLibraryService() {
         // Ahead of the engine's own crossfade, which would start the next song
         // where it is; and for Soloist, the second it takes to start a stream.
         val lead = cross + if (target == PlayerKind.SOLOIST) SOLOIST_START_LEAD_MS else LIBRESPOT_START_LEAD_MS
-        val speed = player.playbackParameters.speed.coerceAtLeast(0.1f)
-        val wait = ((duration - player.currentPosition - lead) / speed).toLong()
+        val wait = duration - player.currentPosition - lead
         if (wait < -lead) return
         engineChange = scope.launch {
             kotlinx.coroutines.delay(wait.coerceAtLeast(0))
@@ -472,7 +471,7 @@ class PlaybackService : MediaLibraryService() {
         quality = container.quality
         crossfade = container.crossfade
 
-        player = buildPlayer(container.preferences.backend.value)
+        player = buildPlayer(PlayerKind.SPOTIFY)
         startListeningRecorder()
         startWidgetUpdates()
         browseTree = MediaBrowseTree(this, scope, ::ensurePlayerFor, ::resumption)
@@ -569,7 +568,6 @@ class PlaybackService : MediaLibraryService() {
                 .drop(1)
                 .collect { on ->
                     NativeBridge.setConnectHidden(on)
-                    if (container.preferences.backend.value != dev.lelonio.square.backend.BackendId.SPOTIFY) return@collect
                     if (on && playerKind == PlayerKind.SPOTIFY) {
                         swapPlayer(PlayerKind.SOLOIST, restore = true)
                     } else if (!on && playerKind == PlayerKind.SOLOIST) {
@@ -691,9 +689,6 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
-        // Already read by the application object, and harmless twice: `load`
-        // returns at once once the file is open.
-        AudioEffects.load(this)
         // One device for this phone in every Spotify client's list: Soloist's,
         // when it is the player; the engine behind it is not offered too.
         NativeBridge.setConnectHidden(dev.lelonio.square.playback.soloist.SoloistEngine.isEnabled(this))
@@ -728,52 +723,6 @@ class PlaybackService : MediaLibraryService() {
             dev.lelonio.square.backend.spotify.SpotifyVideoMode.requests.collect { request ->
                 runCatching { playVideoRequest(request) }
                     .onFailure { android.util.Log.w(TAG, "video: $it") }
-            }
-        }
-
-        // Speed and pitch follow the sliders on whichever player is in front.
-        //
-        // The engine reads them from its own output, live. Everything else is
-        // an ExoPlayer, which was given them once when it was built — so moving
-        // a slider during a local file or a video did nothing at all until the
-        // next track.
-        scope.launch {
-            kotlinx.coroutines.flow.combine(
-                AudioEffects.speed,
-                AudioEffects.pitch,
-            ) { speed, pitch -> speed to pitch }.collect { (speed, pitch) ->
-                // The phone's own files play through PlayNextPlayer, around
-                // the ExoPlayer; the YouTube player has its own way.
-                val exo = player as? androidx.media3.exoplayer.ExoPlayer
-                    ?: player.takeIf { playerKind == PlayerKind.LOCAL }
-                exo?.playbackParameters = androidx.media3.common.PlaybackParameters(speed, pitch)
-                // The Spotify player parked behind Soloist (or another front
-                // player) kept the tempo it had when it was set aside, and
-                // shows and plays it again when it comes back; set here, it
-                // comes back with what the listener chose meanwhile.
-                (librespot ?: parkedSpotify)?.let { spotify ->
-                    audioOutput.setSpeedAndPitch(speed, pitch)
-                    if (spotify.playbackParameters.speed != speed || spotify.playbackParameters.pitch != pitch) {
-                        spotify.restorePlaybackParameters(speed, pitch)
-                    }
-                }
-            }
-        }
-
-        // The room follows the slider on whichever player is in front. The
-        // Spotify path takes it below, in its own output; this is for the rest.
-        scope.launch {
-            AudioEffects.reverb.collect { followReverb() }
-        }
-
-        // Which stretcher does speed and pitch. Unlike the bitrate this one is
-        // switchable while playing: it is a property of the output, not of the
-        // session.
-        scope.launch {
-            container.effectQuality.quality.collect { quality ->
-                audioOutput.setLightEffects(
-                    quality == dev.lelonio.square.data.EffectQuality.Light,
-                )
             }
         }
 
@@ -838,32 +787,10 @@ class PlaybackService : MediaLibraryService() {
                 }
         }
 
-        // Same reasoning for the source itself: swapping backends is swapping
-        // the player under a live session, which only the service can do.
-        scope.launch {
-            container.preferences.backend.drop(1).collect(::switchBackend)
-        }
-
         startSpotifyEngineIfActive()
     }
 
-    /**
-     * Builds the player for [backendId] and wires up whatever is specific to it.
-     *
-     * The Spotify half is everything the native engine needs: the sink it
-     * writes into, the effects chain applied to that sink, and the JNI context.
-     * The YouTube half needs none of it — ExoPlayer owns its own output — so
-     * this is the one place the two genuinely differ.
-     */
-    /**
-     * Which player is behind the session.
-     *
-     * A backend each, and one more for the music already on the phone: those
-     * files belong to no service, they are listed in both libraries, and
-     * neither backend's player can open them. So what decides this is not only
-     * the setting but what is being played; see [ensurePlayerFor].
-     */
-    private enum class PlayerKind { SPOTIFY, YOUTUBE, LOCAL, VIDEO, SPOTIFY_WEB, SOLOIST }
+    private enum class PlayerKind { SPOTIFY, LOCAL, VIDEO, SPOTIFY_WEB, SOLOIST }
 
     /** Soloist was let go of for the network gone; it is taken back with the network. */
     private var leftSoloistOffline = false
@@ -890,11 +817,7 @@ class PlaybackService : MediaLibraryService() {
      *
      * That path has its own: the reverb hangs off the AudioTrack the engine
      * writes into. ExoPlayer takes the same effect through its own attachment,
-     * so a file on the phone gets the same room rather than none; see
-     * [PlayerReverb].
      */
-    private val exoReverb = PlayerReverb()
-
 
     /**
      * Swaps between the song and its video, keeping the position.
@@ -973,21 +896,6 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
-     * The ExoPlayer behind [player], if there is one. The YouTube player is
-     * an ExoPlayer inside SkipFadePlayer: asked only for an ExoPlayer, its
-     * songs never got the room.
-     */
-    private fun exoOf(player: androidx.media3.common.Player?): androidx.media3.exoplayer.ExoPlayer? =
-        player as? androidx.media3.exoplayer.ExoPlayer
-            ?: (player as? androidx.media3.common.ForwardingPlayer)?.wrappedPlayer as? androidx.media3.exoplayer.ExoPlayer
-
-    /** Puts the room on the player in front, or takes it off the one leaving. */
-    private fun followReverb() {
-        val exo = exoOf(player) ?: return
-        exoReverb.apply(exo, AudioEffects.reverb.value)
-    }
-
-    /**
      * Note on starting with the local player, which this deliberately does not
      * do: the Spotify engine is started by the player that needs it, and
      * everything the catalogue does needs it too. Coming up with the local
@@ -996,55 +904,27 @@ class PlaybackService : MediaLibraryService() {
      * local files therefore does not survive a restart; it is put back the
      * moment one is played again.
      */
-    private fun kindFor(backendId: dev.lelonio.square.backend.BackendId) = when (backendId) {
-        dev.lelonio.square.backend.BackendId.SPOTIFY -> PlayerKind.SPOTIFY
-        dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC -> PlayerKind.YOUTUBE
-    }
-
-    /**
-     * Puts the right player behind the session for what is about to play.
-     *
-     * Called before a queue is handed over, because a local file arriving at
-     * the Spotify engine is a track it cannot fetch and a Spotify URI arriving
-     * at the local player is a file that is not there. Returns having swapped
-     * only when it had to: the ordinary case is a queue of the same kind as the
-     * last one, which is nothing at all.
-     */
     suspend fun ensurePlayerFor(firstUri: String?) {
         pendingWebPlayback = null
         val wanted = if (firstUri != null && dev.lelonio.square.data.LocalLibrary.isLocal(firstUri)) {
             PlayerKind.LOCAL
         } else {
-            kindFor(container.preferences.backend.value).let { kind ->
-                // An account Spotify refuses its keys goes on playing the web
-                // player's way, once the engine is up to lend it a token.
-                // Spotify's own player, Soloist, when the listener chose it:
-                // the engine stays up behind it for the catalogue and Connect.
-                // Not for a song on the phone: Soloist cannot read librespot's
-                // downloads and would stream it again, which is the traffic a
-                // download is made to save. A queue started on one plays on
-                // librespot, from the files.
-                if (kind == PlayerKind.SPOTIFY && soloistWanted() && !downloadedHere(firstUri)) {
-                    PlayerKind.SOLOIST
-                } else if (kind == PlayerKind.SPOTIFY && webPlaybackNeeded()) {
-                    if (dev.lelonio.square.playback.websdk.WebSdkRecovery.isConfigured(this)) {
-                        PlayerKind.SPOTIFY_WEB
-                    } else {
-                        dev.lelonio.square.playback.websdk.WebSdkRecovery.requestSetup()
-                        kind
-                    }
-                } else kind
+            if (soloistWanted() && !downloadedHere(firstUri)) {
+                PlayerKind.SOLOIST
+            } else if (webPlaybackNeeded()) {
+                if (dev.lelonio.square.playback.websdk.WebSdkRecovery.isConfigured(this)) {
+                    PlayerKind.SPOTIFY_WEB
+                } else {
+                    dev.lelonio.square.playback.websdk.WebSdkRecovery.requestSetup()
+                    PlayerKind.SPOTIFY
+                }
+            } else {
+                PlayerKind.SPOTIFY
             }
         }
         if (wanted == playerKind) return
 
         // Leaving the video behind, if that is what was in front.
-        //
-        // Choosing a song somewhere else while a video plays is a choice to
-        // listen to that song: the player swapped underneath, but the screen was
-        // never told the video had ended, so it went on drawing the video's slot
-        // — a black rectangle over a song that was playing perfectly well, with
-        // the switch back to audio pointing at a video that no longer existed.
         if (playerKind == PlayerKind.VIDEO) {
             dev.lelonio.square.backend.spotify.SpotifyVideoMode.setEnabled(false)
             dev.lelonio.square.backend.spotify.SpotifyVideoMode.setManifest(null)
@@ -1057,20 +937,14 @@ class PlaybackService : MediaLibraryService() {
         handedOverAt = System.currentTimeMillis()
     }
 
-    private fun buildPlayer(
-        backendId: dev.lelonio.square.backend.BackendId,
-    ): androidx.media3.common.Player = buildPlayer(kindFor(backendId))
-
     /**
      * The player the music goes back to after a video: Soloist when it is the
      * listener's Spotify player, not the Spotify engine parked behind it, whose
      * queue is the one from before Soloist played and whose output carries
      * none of the effects.
      */
-    private fun audioKind(): PlayerKind {
-        val kind = kindFor(container.preferences.backend.value)
-        return if (kind == PlayerKind.SPOTIFY && soloistWanted()) PlayerKind.SOLOIST else kind
-    }
+    private fun audioKind(): PlayerKind =
+        if (soloistWanted()) PlayerKind.SOLOIST else PlayerKind.SPOTIFY
 
     @Volatile
     private var handingOver = false
@@ -1224,12 +1098,10 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun soloistWanted(): Boolean =
-        container.preferences.backend.value == dev.lelonio.square.backend.BackendId.SPOTIFY &&
-            dev.lelonio.square.playback.soloist.SoloistEngine.isEnabled(this)
+        dev.lelonio.square.playback.soloist.SoloistEngine.isEnabled(this)
 
     private fun webPlaybackNeeded(): Boolean =
-        container.preferences.backend.value == dev.lelonio.square.backend.BackendId.SPOTIFY &&
-            dev.lelonio.square.backend.spotify.SpotifyWebPlayback.needed(this)
+        dev.lelonio.square.backend.spotify.SpotifyWebPlayback.needed(this)
 
     private data class PendingWebPlayback(
         val items: List<androidx.media3.common.MediaItem>,
@@ -1272,12 +1144,7 @@ class PlaybackService : MediaLibraryService() {
         PlayerKind.LOCAL -> {
             librespot = null
             playerKind = kind
-            LocalPlayerFactory.create(playbackHost).also { built ->
-                built.playbackParameters = androidx.media3.common.PlaybackParameters(
-                    AudioEffects.speed.value,
-                    AudioEffects.pitch.value,
-                )
-            }
+            LocalPlayerFactory.create(playbackHost)
         }
 
         // The video is an ordinary ExoPlayer: what makes it a video is the
@@ -1302,10 +1169,6 @@ class PlaybackService : MediaLibraryService() {
                 )
                 .build()
                 .also { built ->
-                    built.playbackParameters = androidx.media3.common.PlaybackParameters(
-                        AudioEffects.speed.value,
-                        AudioEffects.pitch.value,
-                    )
                     // A video that ends is a song that ended.
                     //
                     // This player holds one item — the video — and knows
@@ -1333,8 +1196,7 @@ class PlaybackService : MediaLibraryService() {
                 }
         }
 
-        PlayerKind.SPOTIFY -> buildBackendPlayer(dev.lelonio.square.backend.BackendId.SPOTIFY)
-        PlayerKind.YOUTUBE -> buildBackendPlayer(dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC)
+        PlayerKind.SPOTIFY -> buildSpotifyPlayer()
 
         // Keep the engine parked for catalogue access; only the SDK owns playback.
         PlayerKind.SPOTIFY_WEB -> {
@@ -1363,122 +1225,44 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    private fun buildBackendPlayer(
-        backendId: dev.lelonio.square.backend.BackendId,
-    ): androidx.media3.common.Player = when (backendId) {
-        dev.lelonio.square.backend.BackendId.SPOTIFY -> {
-            val built = container.spotifyBackend.createPlayer(playbackHost) as LibrespotPlayer
-            librespot = built
+    private fun buildSpotifyPlayer(): androidx.media3.common.Player {
+        val built = container.spotifyBackend.createPlayer(playbackHost) as LibrespotPlayer
+        librespot = built
 
-            // Another client pointing this device at a track of its own; see
-            // LibrespotPlayer.onUnknownTrack.
-            built.onUnknownTrack = { uri -> scope.launch { adoptPlayingTrack(uri) } }
-            built.playsElsewhere = { uri ->
-                (uri.startsWith("spotify:track:") || uri.startsWith("spotify:episode:")) &&
-                    !restoringQueue && !handingOver && engineStarted && soloistWanted() &&
-                    !dev.lelonio.square.playback.OfflineMode.active.value && !downloadedHere(uri)
+        // Another client pointing this device at a track of its own; see
+        // LibrespotPlayer.onUnknownTrack.
+        built.onUnknownTrack = { uri -> scope.launch { adoptPlayingTrack(uri) } }
+        built.playsElsewhere = { uri ->
+            (uri.startsWith("spotify:track:") || uri.startsWith("spotify:episode:")) &&
+                !restoringQueue && !handingOver && engineStarted && soloistWanted() &&
+                !dev.lelonio.square.playback.OfflineMode.active.value && !downloadedHere(uri)
+        }
+        built.elsewhere = { items, index, position, playing ->
+            if (playerKind == PlayerKind.SPOTIFY && items.isNotEmpty()) {
+                handOver(PlayerKind.SOLOIST, items, index.coerceIn(items.indices), position, playing)
             }
-            built.elsewhere = { items, index, position, playing ->
-                if (playerKind == PlayerKind.SPOTIFY && items.isNotEmpty()) {
-                    handOver(PlayerKind.SOLOIST, items, index.coerceIn(items.indices), position, playing)
-                }
-            }
-
-            // Applied straight to the output rather than waiting for the UI: the
-            // service can be running with no activity attached at all.
-            audioOutput.setSpeedAndPitch(AudioEffects.speed.value, AudioEffects.pitch.value)
-            built.restorePlaybackParameters(AudioEffects.speed.value, AudioEffects.pitch.value)
-
-            NativeBridge.initContext(this)
-            // Before connectEngine: the sink is built as soon as playback starts
-            // and has nowhere to write without it.
-            NativeBridge.setAudioOutput(audioOutput)
-
-            // Reverb is not part of the Player interface, so it arrives here
-            // rather than through the media session.
-            scope.launch {
-                AudioEffects.reverb.collect(audioOutput::setReverbAmount)
-            }
-            built
         }
 
-        dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC -> {
-            librespot = null
-            container.youtubeBackend.createPlayer(playbackHost).also { built ->
-                built.playbackParameters = androidx.media3.common.PlaybackParameters(
-                    AudioEffects.speed.value,
-                    AudioEffects.pitch.value,
-                )
-            }
-        }
-    }.also { playerKind = kindFor(backendId) }
-
-    /**
-     * Swaps the player under the running session.
-     *
-     * The session itself is kept: rebuilding it would drop the notification and
-     * every controller bound to it, and the media session API exists precisely
-     * so the player behind it can be replaced.
-     */
-    private fun switchBackend(backendId: dev.lelonio.square.backend.BackendId) = scope.launch {
-        swapPlayer(kindFor(backendId))
+        NativeBridge.initContext(this)
+        // Before connectEngine: the sink is built as soon as playback starts
+        // and has nowhere to write without it.
+        NativeBridge.setAudioOutput(audioOutput)
+        playerKind = PlayerKind.SPOTIFY
+        return built
     }
 
-    /** The swap itself; see [switchBackend] and [ensurePlayerFor]. */
+    /** The swap itself; see [ensurePlayerFor]. */
     private suspend fun swapPlayer(kind: PlayerKind, restore: Boolean = true, keepSounding: Boolean = false) {
-        // Only a player with something in it has anything to save, and saving
-        // an empty one does not write nothing: it clears the store. At startup
-        // the player being swapped away from is the one just built, empty, so
-        // the first act of restoring a queue was deleting it.
         if (player.mediaItemCount > 0) runCatching { savePlayback() }
         saveJob?.cancel()
         pendingSave?.cancel()
 
-        // The engine goes only when another *service* takes over.
-        //
-        // Playing a file from the phone is not leaving Spotify: the session is
-        // what the whole catalogue is read through, so shutting it down to play
-        // an mp3 left the library unable to answer anything until the listener
-        // went back to a Spotify track. It stays up, and the local player takes
-        // the speaker for as long as it is in front.
-        if (librespot != null && kind == PlayerKind.YOUTUBE) {
-            // Off the main thread, and this is why the switch is a coroutine at
-            // all: shutting the native engine down means stopping its threads
-            // and closing its session, which took long enough to hang the input
-            // queue — the app was reported as not responding, and the animation
-            // meant to cover the switch never got a frame to draw in.
-            runCatching { withContext(Dispatchers.IO) { NativeBridge.shutdown() } }
-            engineStarted = false
-        }
-        // Going to a local file: the Spotify player is set aside rather than
-        // released.
-        //
-        // Releasing it shuts the engine down — that is what its own release
-        // does — and the engine is what the whole catalogue is read through.
-        // Worse, it went down while the flag saying it was up stayed set, so
-        // coming back built a player over an engine nobody restarted and every
-        // command answered "engine not started". Parked, it keeps the session
-        // alive behind the local player and is picked up again on the way back,
-        // already configured.
-        exoOf(player)?.let(exoReverb::release)
-
-        // The video is the same case as a local file: the session plays
-        // something else for a while, and the engine has to be there when the
-        // song comes back — it is also what the whole catalogue is read
-        // through while the video plays.
-        // Also from a player that already has the Spotify one parked behind it
-        // (Soloist, the web player): only the front one changes, and the
-        // engine stays up.
         val frontOnly = (librespot != null || parkedSpotify != null) &&
             (kind == PlayerKind.LOCAL || kind == PlayerKind.VIDEO ||
                 kind == PlayerKind.SPOTIFY_WEB || kind == PlayerKind.SOLOIST)
         if (frontOnly) {
-            // Kept playing through a handover to Soloist, until Soloist is
-            // heard: see [handOver].
             if (!(keepSounding && librespot != null)) runCatching { player.playWhenReady = false }
             if (librespot != null) {
-                // Playing on under Soloist until it is heard: Soloist taking
-                // the audio focus is no reason to stop it there and then.
                 librespot?.parked = true
                 parkedSpotify = librespot
                 librespot = null
@@ -1486,22 +1270,17 @@ class PlaybackService : MediaLibraryService() {
                 runCatching {
                     player.stop()
                     releasing = true
-                player.clearMediaItems()
+                    player.clearMediaItems()
                 }
                 runCatching { player.release() }
-            releasing = false
+                releasing = false
             }
             playerKind = kind
             player = buildPlayer(kind)
             player.addListener(buttonsListener)
             session?.player = player
             redrawButtons()
-            // The queue on disk belongs to this player when it is the one being
-            // restored into — leaving it out is what made a local song paused
-            // at closing time impossible to start again: the screen had it, the
-            // player had nothing.
-            if (restore) restoreTimeline(container.preferences.backend.value)
-            followReverb()
+            if (restore) restoreTimeline()
             observeForSaving()
             return
         }
@@ -1538,54 +1317,31 @@ class PlaybackService : MediaLibraryService() {
             engineStarted = false
         }
 
-        // Emptied before it goes: the session keeps reporting whatever the old
-        // player had loaded until something replaces it, and the new source's
-        // queue may legitimately be empty — which would leave the previous
-        // source's track sitting in the player with the new source's controls
-        // around it.
         runCatching {
             player.stop()
             releasing = true
-                player.clearMediaItems()
+            player.clearMediaItems()
         }
         runCatching { player.release() }
-            releasing = false
-        // Video belongs to the source that was playing it.
-        dev.lelonio.square.backend.youtube.YouTubeVideoMode.reset()
+        releasing = false
 
         player = buildPlayer(kind)
         player.addListener(buttonsListener)
         session?.player = player
         redrawButtons()
-        followReverb()
-        // The engine is what the Spotify player plays through, so it is started
-        // whatever brought us here — without this, coming back from a local file
-        // left a player wired to an engine that was never connected, and nothing
-        // from Spotify would play again until the app was restarted.
-        //
-        // What is conditional is putting the last queue back: when the swap was
-        // caused by a queue arriving, that queue is moments away and the saved
-        // one would land on top of it.
         if (librespot != null) {
             connectEngine(restoreQueue = restore)
         } else {
-            if (restore) restoreTimeline(container.preferences.backend.value)
+            if (restore) restoreTimeline()
             observeForSaving()
         }
     }
 
-    /**
-     * Starts whatever the active backend needs before it can play.
-     *
-     * For Spotify that is the engine, and the queue is put back once it has
-     * connected — it is the engine that holds it. A backend playing through a
-     * plain player has nothing to wait for, so its queue goes back now.
-     */
     private fun startSpotifyEngineIfActive() {
         if (librespot != null) {
             connectEngine()
         } else {
-            restoreTimeline(container.preferences.backend.value)
+            restoreTimeline()
             observeForSaving()
         }
         restoreLocalQueueIfLast()
@@ -2198,7 +1954,7 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun resumption(): MediaSession.MediaItemsWithStartPosition? {
         if (player.mediaItemCount == 0) {
-            runCatching { restoreTimeline(container.preferences.backend.value) }
+            runCatching { restoreTimeline() }
         }
         val count = player.mediaItemCount
         if (count == 0) return null
@@ -2255,13 +2011,7 @@ class PlaybackService : MediaLibraryService() {
             }
             try {
                 while (true) {
-                    // Filed under the source it was played from: Spotify's
-                    // account, or YouTube Music's history on this phone.
-                    val source = when (container.preferences.backend.value) {
-                        dev.lelonio.square.backend.BackendId.SPOTIFY -> dev.lelonio.square.data.ListeningStore.Source.SPOTIFY
-                        dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC -> dev.lelonio.square.data.ListeningStore.Source.YOUTUBE_MUSIC
-                    }
-                    val account = container.listeningStore.ownerOf(source)
+                    val account = container.listeningStore.ownerOf(dev.lelonio.square.data.ListeningStore.Source.SPOTIFY)
                     if (account != owner) { sampler.reset(); owner = account }
                     if (sampledPlayer !== player) {
                         sampledPlayer?.removeListener(listener)
@@ -2453,7 +2203,7 @@ class PlaybackService : MediaLibraryService() {
      * to this player, and loading them would fill the screen with tracks that
      * fail one after another.
      */
-    private fun restoreTimeline(backendId: dev.lelonio.square.backend.BackendId) {
+    private fun restoreTimeline() {
         if (player.mediaItemCount > 0) return
         val saved = playbackStore.load() ?: return
         // The phone's own files belong to no backend, so they are matched
@@ -2462,11 +2212,7 @@ class PlaybackService : MediaLibraryService() {
         if (playerKind == PlayerKind.LOCAL) {
             if (saved.tracks.none { dev.lelonio.square.data.LocalLibrary.isLocal(it.uri) }) return
         } else {
-            val backend = when (backendId) {
-                dev.lelonio.square.backend.BackendId.SPOTIFY -> container.spotifyBackend
-                dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC -> container.youtubeBackend
-            }
-            if (saved.tracks.none { backend.owns(it.uri) }) return
+            if (saved.tracks.none { container.spotifyBackend.owns(it.uri) }) return
         }
 
         player.setMediaItems(
@@ -2770,5 +2516,4 @@ class PlaybackService : MediaLibraryService() {
  * service is not re-created when the language changes, and its configuration
  * would still be yesterday's.
  */
-private fun android.content.Context.appLanguage(): String =
-    (applicationContext as dev.lelonio.square.SquareApplication).language.language()
+private fun android.content.Context.appLanguage(): String = "en"

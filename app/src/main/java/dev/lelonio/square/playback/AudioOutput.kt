@@ -3,7 +3,6 @@ package dev.lelonio.square.playback
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import android.media.audiofx.EnvironmentalReverb
 import java.nio.ByteBuffer
 
 /**
@@ -24,51 +23,12 @@ class AudioOutput {
     private var configuredChannels = 0
     private var configuredEncoding = AudioFormat.ENCODING_PCM_16BIT
 
-    private var reverb: EnvironmentalReverb? = null
-    private var auxAttached = false
-
     private var writtenFrames = 0L
     private var lastPlaybackHead = 0L
     private var playbackHeadWraps = 0L
 
     @Volatile
     private var bufferGeneration = 0L
-
-    private val stretcherLock = Any()
-    private var stretcherGeneration = -1L
-
-    /**
-     * Tempo and pitch, independently, done by [Stretcher] rather than by
-     * AudioTrack.
-     *
-     * `setPlaybackParams` was the first implementation and is not used any more:
-     * it runs the platform's Sonic stretcher, which is tuned for speech and
-     * audibly poor on music. Bungee costs a buffer copy and some CPU per packet
-     * and sounds like the same recording played differently, which is the point.
-     */
-    @Volatile
-    private var speed = 1f
-
-    @Volatile
-    private var pitch = 1f
-
-    private var stretcher: Stretcher? = null
-
-    /** Logged once rather than per packet, which would be several a second. */
-    private var stretchFailureReported = false
-
-    /**
-     * Which stretcher does the work; see EffectQuality.
-     *
-     * Read on the audio thread, set from the settings, so it is volatile like
-     * the rest of the values that cross that line.
-     */
-    @Volatile
-    private var lightEffects = false
-
-    /** Reverb amount, 0 (off) to 1. */
-    @Volatile
-    private var reverbAmount = 0f
 
     /** Where the fade currently is, so a new ramp starts from it. */
     @Volatile
@@ -123,7 +83,6 @@ class AudioOutput {
         val wanted = factor.coerceIn(0f, 1f)
         if (wanted == duckFactor) return
         duckFactor = wanted
-        duckReverb(wanted)
         val output = synchronized(this) { track?.takeIf { it.state == AudioTrack.STATE_INITIALIZED } } ?: return
         runCatching { output.setVolume(currentGain * wanted) }
     }
@@ -172,143 +131,7 @@ class AudioOutput {
         Thread(task, "SpotFade").apply { isDaemon = true }
     }
 
-    fun setSpeedAndPitch(speed: Float, pitch: Float) {
-        // Outside this range the stretcher produces artefacts bad enough to be
-        // mistaken for a bug, and AudioTrack throws outright on non-positive
-        // values.
-        this.speed = speed.coerceIn(MIN_RATE, MAX_RATE)
-        this.pitch = pitch.coerceIn(MIN_RATE, MAX_RATE)
-    }
 
-    /**
-     * Chooses between the phase vocoder and the platform's own stretcher.
-     *
-     * Switching throws away whichever one was running: the Bungee stretcher
-     * holds a window of audio that would otherwise be resynthesised over the
-     * first moments of the new path, and the platform's has to be told to stop
-     * altering a stream this app is about to alter itself.
-     */
-    fun setLightEffects(light: Boolean) {
-        if (light == lightEffects) return
-        lightEffects = light
-        synchronized(this) {
-            synchronized(stretcherLock) { resetStretcher() }
-            applyPlatformRate()
-        }
-    }
-
-    fun setReverbAmount(amount: Float) {
-        reverbAmount = amount.coerceIn(0f, 1f)
-        synchronized(this) { applyReverb() }
-    }
-
-    /**
-     * Attaches, tunes or detaches the reverb.
-     *
-     * [EnvironmentalReverb] rather than PresetReverb: the preset version only
-     * exposes a handful of named rooms, so a slider over it would quantise into
-     * four steps and pretend to be continuous. This one takes the room's decay
-     * and level directly, which is what makes a real amount control possible.
-     *
-     * Wired as an **auxiliary** effect, not an insert one. That distinction is
-     * why the first attempt was silent: an effect built on the track's own
-     * session is created, enabled and reports no error, but nothing is routed
-     * into it. A reverb needs a send — the track has to be pointed at the effect
-     * with `attachAuxEffect` and given a send level above zero. Auxiliary
-     * effects live on the global output mix, hence session 0.
-     *
-     * That last part is also why [suspendReverb] exists. An effect on the output
-     * mix processes the *mix*, not this track: left running while playback is
-     * paused it keeps ringing out its tail, and any other sound the phone makes
-     * — a notification, another app — arrives into a room it was never meant to
-     * be in. So the effect is only alive while this player is actually playing.
-     */
-    /**
-     * How far the room is held down while something else is talking.
-     *
-     * 1 at rest. The reverb is an auxiliary effect on the output mix and its
-     * send does not pass through the track's volume — which is the whole reason
-     * it can be attached at all — so a duck that quietens the music leaves the
-     * room at full level, and a song ducked under a voice note comes back as
-     * mostly reverb. See [duckReverb].
-     */
-    private var reverbDuck = 1f
-
-    /**
-     * Whether the room is inside this track's session rather than on the mix.
-     *
-     * A session effect needs no send level and no attachment: it is part of the
-     * track. See [applyReverb] for why that is worth preferring.
-     */
-    private var reverbOnSession = false
-
-    /**
-     * Holds the room down by the same amount as everything else.
-     *
-     * Called from the player's own ducking, since that is where the decision is
-     * made; the level is re-applied rather than remembered separately, so the
-     * listener moving the reverb slider mid-duck still lands in the right place.
-     */
-    fun duckReverb(factor: Float) {
-        synchronized(this) {
-            val wanted = factor.coerceIn(0f, 1f)
-            if (wanted == reverbDuck) return
-            reverbDuck = wanted
-            if (reverbAmount > 0f) applyReverb()
-        }
-    }
-
-    private fun applyReverb() {
-        val output = track
-        val amount = reverbAmount
-
-        // Only while this output is the one making sound. The room lives on the
-        // phone's output mix and is shared by every handle to it (Soloist's
-        // output and the Spotify engine's open the same one): built here for a
-        // new track, a slider moved or a duck while paused, it stayed enabled
-        // after the music stopped and every other app played into it.
-        if (output == null || amount <= 0f || !playing || held || voice) {
-            suspendReverb()
-            return
-        }
-
-        val fresh = reverb == null
-        // On the output mix, always. It used to go inside this track's own
-        // session where the device allowed it, so that the system's own
-        // ducking took the room down with the music. But on a session the
-        // platform builds the *insert* Environmental Reverb, which takes over
-        // the track's volume (EFFECT_FLAG_VOLUME_CTRL) and on some phones
-        // never applies it: with the reverb on, the music played at full
-        // volume whatever the volume keys said, muted included (OnePlus,
-        // Android 17). The ducking that the session was for is now the app's
-        // own (AudioFocusController asks to be told rather than ducked), and
-        // [duckReverb] takes the room down with it.
-        val effect = reverb ?: run {
-            runCatching {
-                // Priority 0: no reason to outbid anything else on the mix.
-                reverbOnSession = false
-                EnvironmentalReverb(0, 0)
-            }.onFailure {
-                android.util.Log.w(TAG, "reverb unavailable: ${it.message}")
-            }.getOrNull()
-        } ?: return
-
-        reverb = effect
-        runCatching {
-            // The room itself is described in one place, since the players that
-            // are not this one put a listener in the same one; see ReverbTuning.
-            ReverbTuning.tune(effect, amount)
-            effect.enabled = true
-
-            // A session effect is already in the path; only an auxiliary one
-            // has to be sent to.
-            if (!reverbOnSession) {
-                if (!auxAttached) auxAttached = output.attachAuxEffect(effect.id) == AudioTrack.SUCCESS
-                output.setAuxEffectSendLevel(ReverbTuning.sendLevel(amount) * reverbDuck)
-            }
-            if (fresh) android.util.Log.i(TAG, "reverb on at $amount, id ${effect.id}")
-        }.onFailure { android.util.Log.w(TAG, "reverb not applied: ${it.message}") }
-    }
 
     /** Called by the sink when playback begins. */
     @Suppress("unused")
@@ -326,7 +149,6 @@ class AudioOutput {
                 currentGain = 0f
                 output.play()
             }
-            applyReverb()
             fadeExecutor.execute { ramp(output, 1f, FADE_IN_MS, generation) }
         }
     }
@@ -357,7 +179,6 @@ class AudioOutput {
             if (generation != fadeGeneration.get() || output !== track) return
             discarding = false
             if (output != null) flushBuffered(output, resume = false)
-            suspendReverb()
         }
     }
 
@@ -392,40 +213,7 @@ class AudioOutput {
                 if (active && playState != AudioTrack.PLAYSTATE_PLAYING) play()
                 if (!active && playState == AudioTrack.PLAYSTATE_PLAYING) pause()
             }
-            if (active) applyReverb() else suspendReverb()
         }
-    }
-
-    private fun suspendReverb() {
-        // Only an auxiliary effect has a send to close; a session one goes with
-        // the track it lives in.
-        if (auxAttached) {
-            track?.runCatching {
-                setAuxEffectSendLevel(0f)
-                attachAuxEffect(0)
-            }
-            auxAttached = false
-        }
-        reverbOnSession = false
-        dropReverb()
-    }
-
-    /**
-     * Throws away the reverb, and with it whatever is still ringing inside it.
-     *
-     * Released, not just disabled. Disabling stops the effect processing but
-     * leaves it on the output mix, and the tail already inside it went on
-     * ringing out over whatever came next. Releasing it takes it off the mix
-     * entirely; the next play builds a fresh one, which starts silent by
-     * definition.
-     */
-    private fun dropReverb() {
-        reverb?.let { android.util.Log.i(TAG, "reverb off, id ${it.id}") }
-        reverb?.runCatching {
-            enabled = false
-            release()
-        }
-        reverb = null
     }
 
     /**
@@ -457,7 +245,6 @@ class AudioOutput {
                 if (generation == fadeGeneration.get() && output === track) {
                     discarding = true
                     flushBuffered(output, resume = !held)
-                    suspendReverb()
                 }
             }
             action()
@@ -475,7 +262,6 @@ class AudioOutput {
             synchronized(this) {
                 if (generation != fadeGeneration.get() || output !== track) return@execute
                 flushBuffered(output, resume = !held)
-                suspendReverb()
                 discarding = false
             }
             ramp(output, 1f, FADE_IN_MS, generation)
@@ -534,10 +320,7 @@ class AudioOutput {
      * are stretched real-time output frames, so scaling by [speed] converts them
      * back to media milliseconds.
      */
-    fun bufferedMediaLatencyMs(): Long = synchronized(this) {
-        val rawMs = bufferedLatencyMs()
-        if (rawMs <= 0L || lightEffects) rawMs else (rawMs * speed).toLong().coerceIn(0L, 1500L)
-    }
+    fun bufferedMediaLatencyMs(): Long = bufferedLatencyMs()
 
     // The next writer resets the stretcher before processing this generation.
     private fun resetBufferedPosition() {
@@ -621,61 +404,12 @@ class AudioOutput {
         }
         if (voice) leaveVoice()
 
-        val currentSpeed = speed
-        val currentPitch = pitch
-
-        // Before anything else touches the audio: this reads where each sound
-        // sits between the two channels, and a stretcher that has resynthesised
-        // them no longer has the same two channels. See CentreExtractor.
-        val karaoke = AudioEffects.karaoke.value
-        if (karaoke > 0f) {
-            vocals.apply(data, sizeInBytes, channels, sampleRate, karaoke)
-        }
-
-        // The platform does it below this app when the light path is chosen, so
-        // the packets go out untouched and the rate is set on the track itself.
-        if (lightEffects) {
-            synchronized(this) { applyPlatformRate() }
-            equalizer.apply(data, sizeInBytes, channels, sampleRate)
-            writeAll(output, data, sizeInBytes, generation)
-            return
-        }
-
-        // Only pay for the stretcher when it would actually change something.
-        // At 1.0/1.0 Bungee is not a no-op — it still analyses and resynthesises
-        // every grain — so bypassing it keeps normal playback exactly as it was.
-        val stretched = if (currentSpeed != 1f || currentPitch != 1f) {
-            synchronized(stretcherLock) {
-                if (generation != bufferGeneration) return
-                if (stretcherGeneration != generation) {
-                    resetStretcher()
-                    stretcherGeneration = generation
-                }
-                stretcher(sampleRate, channels)
-                    ?.process(data.duplicate(), sizeInBytes, currentSpeed, currentPitch)
-            }
-        } else {
-            null
-        }
-
-        if (stretched != null) {
-            val size = stretched.remaining()
-            // After the stretch, as in the other players' chain; see
-            // EqualizerAudioProcessor. Its own view of the buffer, so the
-            // equaliser's reads leave the position the write starts from.
-            equalizer.apply(stretched.duplicate(), size, channels, sampleRate)
-            writeAll(output, stretched, size, generation)
-            return
-        }
-
         equalizer.apply(data, sizeInBytes, channels, sampleRate)
         writeAll(output, data, sizeInBytes, generation)
     }
 
-    /** Nothing the listener set changes the sound: no curve, no karaoke, no stretch, no room. */
-    private fun effectsNeutral(): Boolean =
-        AudioEffects.karaoke.value == 0f && speed == 1f && pitch == 1f &&
-            !equalizer.isActive && reverbAmount == 0f
+    /** True when the equalizer is inactive so lossless float audio passes untouched. */
+    private fun effectsNeutral(): Boolean = !equalizer.isActive
 
     /**
      * Interleaved little-endian 32-bit float, as Soloist decodes lossless
@@ -705,8 +439,7 @@ class AudioOutput {
             wasNeutral = neutral
             android.util.Log.i(
                 TAG,
-                if (neutral) "lossless path: as decoded" else "lossless path off: equaliser ${equalizer.isActive}, " +
-                    "karaoke ${AudioEffects.karaoke.value}, speed $speed, pitch $pitch, reverb $reverbAmount",
+                if (neutral) "lossless path: as decoded" else "lossless path off: equaliser ${equalizer.isActive}",
             )
         }
         if (!neutral) {
@@ -775,28 +508,6 @@ class AudioOutput {
     }
 
     /**
-     * Puts the current speed and pitch on the AudioTrack itself.
-     *
-     * Only for the light path, and set rather than left alone even at 1.0: a
-     * track keeps whatever rate it was given, so returning to normal speed has
-     * to say so. Failures are ignored on purpose, since a device that refuses a
-     * rate should still play the music.
-     */
-    private fun applyPlatformRate() {
-        val output = track?.takeIf { it.state == AudioTrack.STATE_INITIALIZED } ?: return
-        val wantedSpeed = if (lightEffects) speed else 1f
-        val wantedPitch = if (lightEffects) pitch else 1f
-        if (wantedSpeed == platformSpeed && wantedPitch == platformPitch) return
-        runCatching {
-            output.playbackParams = output.playbackParams
-                .setSpeed(wantedSpeed)
-                .setPitch(wantedPitch)
-            platformSpeed = wantedSpeed
-            platformPitch = wantedPitch
-        }.onFailure { android.util.Log.w(TAG, "the platform refused $wantedSpeed x: ${it.message}") }
-    }
-
-    /**
      * Writes one packet of Spotify's DJ talking: as it is, past every effect.
      *
      * Speed, pitch, karaoke and the room are the listener's choices about the
@@ -826,40 +537,16 @@ class AudioOutput {
 
     private fun enterVoice(output: AudioTrack) {
         voice = true
-        synchronized(this) {
-            // What the stretcher holds is music, and would be heard after the
-            // line; the room would ring with the voice.
-            synchronized(stretcherLock) { resetStretcher() }
-            suspendReverb()
-            if (platformSpeed != 1f || platformPitch != 1f) {
-                runCatching {
-                    output.playbackParams = output.playbackParams.setSpeed(1f).setPitch(1f)
-                    platformSpeed = 1f
-                    platformPitch = 1f
-                }
-            }
-        }
         dev.lelonio.square.backend.spotify.SpotifyDj.setSpeaking(true)
     }
 
     private fun leaveVoice() {
         voice = false
-        synchronized(this) {
-            if (reverbAmount > 0f) applyReverb()
-            if (lightEffects) applyPlatformRate()
-        }
         dev.lelonio.square.backend.spotify.SpotifyDj.setSpeaking(false)
     }
 
-    /** Takes the middle of the stage away; see [CentreExtractor]. */
-    private val vocals = CentreExtractor()
-
     /** The listener's curve for whatever is plugged in; see [Equalizer]. */
     private val equalizer = EqualizerFilter()
-
-    /** What the track was last told, so it is not told again every packet. */
-    private var platformSpeed = 1f
-    private var platformPitch = 1f
 
     private fun writeAll(output: AudioTrack, buffer: ByteBuffer, sizeInBytes: Int, generation: Long) {
         val bytesPerFrame = synchronized(this) {
@@ -880,45 +567,16 @@ class AudioOutput {
         }
     }
 
-    private fun resetStretcher() {
-        stretcher?.release()
-        stretcher = null
-    }
-
     private fun bytesPerSample(encoding: Int): Int = when (encoding) {
         AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_32BIT -> 4
         AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
         else -> 2
     }
 
-    /**
-     * The stretcher for the current stream format, built on first use.
-     *
-     * Tied to the format because the native side is constructed with a sample
-     * rate and channel count and keeps streaming state across calls; a format
-     * change has to start a new one rather than reuse the old.
-     */
-    private fun stretcher(sampleRate: Int, channels: Int): Stretcher? {
-        stretcher?.let { return it }
-
-        val created = Stretcher.create(sampleRate, channels, MAX_STRETCH_FRAMES)
-        if (created == null) {
-            if (!stretchFailureReported) {
-                stretchFailureReported = true
-                android.util.Log.w(TAG, "stretcher unavailable; playing at normal speed")
-            }
-            return null
-        }
-        stretcher = created
-        return created
-    }
-
     fun release() {
         synchronized(this) {
             fadeGeneration.incrementAndGet()
-            suspendReverb()
             resetBufferedPosition()
-            synchronized(stretcherLock) { resetStretcher() }
             track?.run {
                 runCatching { pause() }
                 runCatching { flush() }
@@ -949,7 +607,6 @@ class AudioOutput {
             runCatching { pause() }
             release()
         }
-        auxAttached = false
         resetBufferedPosition()
 
         val channelMask = if (channels == 1) {
@@ -1024,13 +681,6 @@ class AudioOutput {
         configuredSampleRate = sampleRate
         configuredChannels = channels
         configuredEncoding = encoding
-        // A new track knows nothing of the rate the old one was given.
-        platformSpeed = 1f
-        platformPitch = 1f
-        applyPlatformRate()
-        // The old track took its effect and its playback params with it, so both
-        // have to be put back or a format change silently resets the sound.
-        applyReverb()
         return created
     }
 
@@ -1044,9 +694,6 @@ class AudioOutput {
         const val TAG = "SpotAudio"
         const val BUFFER_MULTIPLIER = 4
 
-        const val MIN_RATE = 0.25f
-        const val MAX_RATE = 3f
-
         /**
          * Fade lengths. Long enough to soften the edge, short enough that
          * pressing pause still feels like it happened when you pressed it —
@@ -1059,30 +706,5 @@ class AudioOutput {
         /** Default fade for a track change. */
         const val SKIP_FADE_OUT_MS = 70L
         const val FADE_STEP_MS = 10L
-
-        /** Decay range, in milliseconds: a live room up to a large hall. */
-        const val MIN_DECAY_MS = 500f
-        const val MAX_DECAY_MS = 4500f
-
-        /**
-         * Reverb level in millibels. The API allows down to -9000, which is
-         * inaudible, so the useful part of the range starts much higher.
-         */
-        const val MIN_LEVEL_MB = -2600f
-        const val MAX_LEVEL_MB = -200f
-
-        /**
-         * Master room level, in millibels. 0 is unattenuated; the API default
-         * of -9000 is inaudible.
-         */
-        const val MIN_ROOM_MB = -2000f
-        const val MAX_ROOM_MB = 0f
-
-        /**
-         * Largest packet the stretcher is sized for. librespot's packets are a
-         * few thousand frames; this leaves generous room, and anything larger
-         * falls back to unmodified playback rather than being dropped.
-         */
-        const val MAX_STRETCH_FRAMES = 16384
     }
 }

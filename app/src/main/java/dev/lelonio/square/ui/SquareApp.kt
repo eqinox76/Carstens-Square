@@ -94,7 +94,6 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.navigation.NavHostController
@@ -116,8 +115,6 @@ import dev.lelonio.square.data.Catalog
 import dev.lelonio.square.data.CatalogPlaylist
 import dev.lelonio.square.data.CatalogTrack
 import dev.lelonio.square.data.Lyrics
-import dev.lelonio.square.backend.youtube.YouTubeVideoMode
-import dev.lelonio.square.playback.AudioEffects
 import dev.lelonio.square.ui.glass.LiquidBottomTab
 import dev.lelonio.square.ui.browse.NewScreen
 import dev.lelonio.square.ui.browse.RadioScreen
@@ -141,7 +138,6 @@ import com.adamglin.phosphoricons.regular.PushPin
 import com.adamglin.phosphoricons.regular.Plus
 import com.adamglin.phosphoricons.regular.Queue
 import com.adamglin.phosphoricons.regular.SpotifyLogo
-import com.adamglin.phosphoricons.regular.YoutubeLogo
 import com.adamglin.phosphoricons.regular.Export
 import com.adamglin.phosphoricons.regular.Trash
 import com.adamglin.phosphoricons.regular.User
@@ -161,7 +157,6 @@ import dev.lelonio.square.ui.player.rememberPlaybackState
 import dev.lelonio.square.ui.player.rememberPositionMs
 import dev.lelonio.square.ui.player.rememberQueue
 import dev.lelonio.square.ui.search.SearchScreen
-import dev.lelonio.square.ui.onboarding.BackendChoiceScreen
 import dev.lelonio.square.ui.onboarding.OnboardingScreen
 import dev.lelonio.square.ui.settings.SettingsScreen
 import dev.lelonio.square.ui.theme.footToneFor
@@ -541,8 +536,6 @@ fun SquareApp(
     val remotePosition = rememberRemotePositionMs(remote)
     val positionMs = if (remote != null) remotePosition else localPosition
     val queueSource = rememberQueue(player)
-    val videoOn by YouTubeVideoMode.enabled.collectAsStateWithLifecycle()
-    val videoUnavailable by YouTubeVideoMode.unavailable.collectAsStateWithLifecycle()
 
     // Video keeps playing when the app leaves the foreground, surface or no
     // surface. Switching back to the audio-only stream would be tidier, but the
@@ -550,31 +543,6 @@ fun SquareApp(
     // someone who put the phone down to keep listening, is the one thing
     // leaving the app must not do.
 
-    // Speed and pitch, written to the player only once the slider settles.
-    //
-    // A drag produces a value every frame, and each one reconfigures the audio
-    // sink: on the ExoPlayer the YouTube source uses, that means a flush every
-    // 8ms, which starves the output — the sound stops and the position falls
-    // back to where it stalled. The wait is short enough not to be felt after
-    // letting go, and the slider draws its own value meanwhile.
-    val effectsScope = rememberCoroutineScope()
-    var effectsJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    // What was last asked for and not yet sent. Speed and pitch travel as a
-    // pair, so the one not being moved is taken from here first: taken from
-    // the player, a pitch moved within the wait undid the speed still waiting.
-    var pendingParameters by remember { mutableStateOf<PlaybackParameters?>(null) }
-    val setPlaybackParameters: (PlaybackParameters) -> Unit = { params ->
-        pendingParameters = params
-        effectsJob?.cancel()
-        effectsJob = effectsScope.launch {
-            kotlinx.coroutines.delay(120)
-            player?.playbackParameters = params
-            pendingParameters = null
-        }
-    }
-    val currentParameters: () -> PlaybackParameters = {
-        pendingParameters ?: player?.playbackParameters ?: PlaybackParameters.DEFAULT
-    }
     // What was last taken out of the queue, each with the place it had, kept
     // for a few seconds so it can be put back where it was.
     var queueUndo by remember {
@@ -617,28 +585,8 @@ fun SquareApp(
         },
         editable = remote == null,
     )
-    // The playing record's own artwork, asked for once per track and cached.
-    val nowPlayingArt by viewModel.nowPlayingArt.collectAsStateWithLifecycle()
-    val nowPlayingArtPending by viewModel.nowPlayingArtPending.collectAsStateWithLifecycle()
-
-    // The app's one accent, taken from the same picture the pages are tinted
-    // by.
-    //
-    // It used to be read off Spotify's square print while the background was
-    // taken from the other catalogue's — two colours from two photographs of
-    // the same record, and on a cover where they disagree the bar came out
-    // brown over a grey page. The catalogue's own colour for the record wins
-    // where there is one: it was chosen for this page rather than measured off
-    // a photograph, which is the same reason a record's own page uses it.
-    val playingArt = nowPlayingArt?.heroUrl
-        ?: nowPlayingArt?.coverUrl
-        ?: playback.artworkUrl
-    val playingAccent by rememberArtworkColor(playingArt)
-    val accent = nowPlayingArt?.bgColor
-        ?.let { hex ->
-            runCatching { Color(android.graphics.Color.parseColor("#$hex")) }.getOrNull()
-        }
-        ?: playingAccent
+    val playingArt = playback.artworkUrl
+    val accent by rememberArtworkColor(playingArt)
 
     // How bright the page behind the glass is, from the artwork rather than
     // from the screen.
@@ -661,8 +609,6 @@ fun SquareApp(
     val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
     val searchTrail by viewModel.searchTrail.collectAsStateWithLifecycle()
     val webApi by viewModel.webApi.collectAsStateWithLifecycle()
-    val reverb by AudioEffects.reverb.collectAsStateWithLifecycle()
-    val presets by viewModel.effectPresets.collectAsStateWithLifecycle()
     val feed by viewModel.feed.collectAsStateWithLifecycle()
 
     /**
@@ -675,41 +621,6 @@ fun SquareApp(
      */
     val newPage by viewModel.newPage.collectAsStateWithLifecycle()
     val followedReleases by viewModel.followedReleases.collectAsStateWithLifecycle()
-
-    LaunchedEffect(playback.mediaId, playback.title, playback.album, playback.artist) {
-        viewModel.loadNowPlayingArt(
-            uri = playback.mediaId,
-            title = playback.title,
-            album = playback.album,
-            artist = playback.artist,
-        )
-
-        // And the one after it, while there is time to spare. Read off the
-        // player's own timeline rather than the queue list: the media item
-        // carries the record's name, which is what the other catalogue is
-        // searched by, and the list does not. See prefetchArt.
-        val next = runCatching {
-            val at = player?.nextMediaItemIndex ?: androidx.media3.common.C.INDEX_UNSET
-            if (at == androidx.media3.common.C.INDEX_UNSET) null
-            else player?.getMediaItemAt(at)?.mediaMetadata
-        }.getOrNull()
-        if (next != null) {
-            viewModel.prefetchArt(
-                title = next.title?.toString().orEmpty(),
-                album = next.albumTitle?.toString().orEmpty(),
-                artist = next.artist?.toString().orEmpty(),
-            )
-        }
-    }
-
-    // Playing on another device, the phone's own timeline holds nothing: the
-    // next song is in that device's queue, without its record's name, which is
-    // asked for as the player asks for it. On its own key, since that queue
-    // can arrive after the song does.
-    val remoteNext = remote?.next?.firstOrNull()
-    LaunchedEffect(remoteNext?.uri) {
-        remoteNext?.let { viewModel.prefetchRemoteArt(it.uri, it.title, it.artist) }
-    }
 
     // Everything the account has actually touched, one station per artist.
     //
@@ -823,9 +734,6 @@ fun SquareApp(
     // Asked for again from the settings, after it has already been finished.
     var showTutorial by remember { mutableStateOf(false) }
 
-    /** The Google sign-in web view, opened from the settings. */
-    var showYouTubeLogin by remember { mutableStateOf(false) }
-
     // The open track menu, if any. Held here because the menu is drawn above
     // everything the app puts over its screens.
     var trackMenu by remember { mutableStateOf<TrackMenuRequest?>(null) }
@@ -887,18 +795,13 @@ fun SquareApp(
     }
 
     // What the player's field is made of, worked out once.
-    val ambientArt = nowPlayingArt?.heroUrl
-        ?: nowPlayingArt?.coverUrl
-        ?: playback.artworkUrl
+    val ambientArt = playback.artworkUrl
     val ambientFoot by rememberArtworkFootColor(ambientArt)
-    val ambientAccent by rememberArtworkColor(
-        ambientArt.takeIf { nowPlayingArt?.bgColor == null },
-    )
-    val playerTone = when {
-        nowPlayingArt?.bgColor != null ->
-            pageColorForHex(nowPlayingArt?.bgColor, lift = false)
-        ambientFoot != null -> footToneFor(ambientFoot, lift = false)
-        else -> pageColorFor(ambientAccent)
+    val ambientAccent by rememberArtworkColor(ambientArt)
+    val playerTone = if (ambientFoot != null) {
+        footToneFor(ambientFoot, lift = false)
+    } else {
+        pageColorFor(ambientAccent)
     }
 
     // The player's ink, which is always the light one.
@@ -914,7 +817,7 @@ fun SquareApp(
     // the video, not the sleeve, and glass tinted after a record nobody is
     // looking at clashes with it. The plain glass instead, until the video
     // is put away.
-    val glassAccent = accent.takeUnless { videoOn || spotifyVideoOn }
+    val glassAccent = accent.takeUnless { spotifyVideoOn }
 
     // And the film on its glass: still dark, and now the record's own dark.
     // The song's colour at the depth the grey film sat at, see playerFilmTint,
@@ -967,24 +870,6 @@ fun SquareApp(
         (context.applicationContext as dev.lelonio.square.SquareApplication).preferences
     }
 
-    /** False only until the source has been picked once; see BackendChoiceScreen. */
-    val backendChosen by preferences.backendChosen.collectAsStateWithLifecycle()
-    val backend by preferences.backend.collectAsStateWithLifecycle()
-    val youtubeHome by viewModel.youtubeHome.collectAsStateWithLifecycle()
-    val sourceNew by viewModel.sourceNew.collectAsStateWithLifecycle()
-    val sourceRadio by viewModel.sourceRadio.collectAsStateWithLifecycle()
-    // Whether YouTube Music knows whose it is, for the pages that suggest
-    // signing in when it does not.
-    val youtubeAccountName by remember(context) {
-        (context.applicationContext as dev.lelonio.square.SquareApplication).youtubeAccount.accountName
-    }.collectAsStateWithLifecycle()
-    // A YouTube Music sign-in Google stopped accepting. Pages carry on
-    // anonymously, so without this the only sign was a home page that was no
-    // longer the account's.
-    val youtubeExpired by remember(context) {
-        (context.applicationContext as dev.lelonio.square.SquareApplication).youtubeAccount.expired
-    }.collectAsStateWithLifecycle()
-    var youtubeExpiryDismissed by remember { mutableStateOf(false) }
     // What is kept on the phone. Read here rather than inside the pages that
     // draw it, because the same answer is wanted by the playlist button, the
     // track rows and the track menu, and one collection is one recomposition.
@@ -996,21 +881,6 @@ fun SquareApp(
     // screens ask, and every one of them asks the same question.
     val offlineNow by dev.lelonio.square.playback.OfflineMode.active
         .collectAsStateWithLifecycle()
-
-    // Once the source is YouTube Music. Keyed on the backend so switching to it
-    // at runtime fills the page rather than leaving yesterday's empty one.
-    //
-    // And the library with it, which is read from whichever backend is active:
-    // switching source used to leave the other service's playlists on screen
-    // until the app was restarted.
-    var loadedBackend by remember { mutableStateOf(backend) }
-    LaunchedEffect(backend) {
-        viewModel.loadYouTubeHome()
-        if (backend != loadedBackend) {
-            loadedBackend = backend
-            viewModel.refresh()
-        }
-    }
 
     // How far the player is open, 0 to 1. A value rather than a destination:
     // see NowPlayingSheet for why the player stopped being a route.
@@ -1145,20 +1015,15 @@ fun SquareApp(
     // Turned off, no clip is ever asked for — which is the point of the switch:
     // it saves the video as well as hiding it.
     val canvasEnabled by preferences.canvasEnabled.collectAsStateWithLifecycle()
-    val coverSource by preferences.animatedCoverSource.collectAsStateWithLifecycle()
 
-    LaunchedEffect(playback.mediaId, backend, canvasEnabled, coverSource, offlineNow) {
+    LaunchedEffect(playback.mediaId, canvasEnabled, offlineNow) {
         val uri = playback.mediaId
         canvas = null
         // Offline means offline, including for the things that are only
         // decoration: nothing here is fetched with the mode on — whether the
         // listener set it or the signal went — and what shows then is the copy
         // that came down with the download.
-        if (uri != null &&
-            canvasEnabled &&
-            coverSource == dev.lelonio.square.data.PreferencesStore.CoverSource.SPOTIFY &&
-            backend == dev.lelonio.square.backend.BackendId.SPOTIFY
-        ) {
+        if (uri != null && canvasEnabled) {
             // After the song, not beside it: a Canvas is a video, and fetching
             // one while the track is still arriving takes the connection the
             // track needs. See awaitAudible. Only wait when playing locally.
@@ -1264,22 +1129,6 @@ fun SquareApp(
         }
     }
 
-    // The language the app is read in. Changing it re-creates the activity,
-    // which is the only way a Compose tree already built out of one set of
-    // resources can be rebuilt out of another.
-    val languageStore = remember(context) {
-        (context.applicationContext as dev.lelonio.square.SquareApplication).language
-    }
-    val language by languageStore.tag.collectAsStateWithLifecycle()
-    val setLanguage: (String) -> Unit = remember(languageStore, context) {
-        { tag ->
-            if (tag != languageStore.tag.value) {
-                languageStore.set(tag)
-                (context as? android.app.Activity)?.recreate()
-            }
-        }
-    }
-
     // Read once, up here: these travel with a play as plain text, and the rows
     // that start one are not composables of their own.
     val playAgainLabel = stringResource(R.string.play_again)
@@ -1294,7 +1143,7 @@ fun SquareApp(
         if (title.isBlank()) radioLabel else radioOfTemplate.format(title)
     }
 
-    val inPip by YouTubeVideoMode.pictureInPicture.collectAsStateWithLifecycle()
+    val inPip by dev.lelonio.square.backend.spotify.SpotifyVideoMode.pictureInPicture.collectAsStateWithLifecycle()
 
     // In a floating window the app is the picture and nothing else.
     //
@@ -1342,12 +1191,12 @@ fun SquareApp(
     // The rotation the video buttons asked for is let go of once there is no
     // video: the app turns with the phone again.
     val rotationContext = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(videoOn || spotifyVideoOn) {
-        if (!(videoOn || spotifyVideoOn)) {
+    LaunchedEffect(spotifyVideoOn) {
+        if (!spotifyVideoOn) {
             dev.lelonio.square.ui.player.lockVideoOrientation(rotationContext, null)
         }
     }
-    if (landscape && (videoOn || spotifyVideoOn) && player != null) {
+    if (landscape && spotifyVideoOn && player != null) {
         SquareTheme(seed = glassAccent) {
             dev.lelonio.square.ui.player.FullScreenVideo(
                 player = player,
@@ -1355,36 +1204,13 @@ fun SquareApp(
                 state = playerState,
                 positionMs = positionMs,
                 onTogglePlay = { player.togglePlay() },
-                onNext = {
-                    if (spotifyVideoOn) {
-                        dev.lelonio.square.backend.spotify.SpotifyVideoMode.skip(forward = true)
-                    } else {
-                        player.seekToNextMediaItem()
-                    }
-                },
-                onPrevious = {
-                    if (spotifyVideoOn) {
-                        dev.lelonio.square.backend.spotify.SpotifyVideoMode.skip(forward = false)
-                    } else {
-                        // The track before in the first three seconds, the
-                        // start of this one after, decided here by the position
-                        // on screen. It was always the track before, and the
-                        // engine then made its own three-second decision by its
-                        // own clock: past three seconds it restarted the song
-                        // while the queue moved back, and the app stayed a
-                        // track behind the speaker.
-                        player.seekToPrevious()
-                    }
-                },
+                onNext = { dev.lelonio.square.backend.spotify.SpotifyVideoMode.skip(forward = true) },
+                onPrevious = { dev.lelonio.square.backend.spotify.SpotifyVideoMode.skip(forward = false) },
                 onSeek = { player.seekTo(it) },
                 // Back to the song on its side: the app follows the phone
                 // again once the video is off; see the effect above.
                 onSwitchToSong = {
-                    if (spotifyVideoOn) {
-                        dev.lelonio.square.backend.spotify.SpotifyVideoMode.listen(player.currentPosition)
-                    } else {
-                        YouTubeVideoMode.toggle(player)
-                    }
+                    dev.lelonio.square.backend.spotify.SpotifyVideoMode.listen(player.currentPosition)
                 },
                 onToggleShuffle = { player.shuffleModeEnabled = !player.shuffleModeEnabled },
                 onCycleRepeat = {
@@ -1471,12 +1297,7 @@ fun SquareApp(
         // The settings are reached through the navigation below, wired once
         // it exists.
         val openSettings = remember { mutableStateOf<() -> Unit>({}) }
-        val serviceLabel = stringResource(
-            when (backend) {
-                dev.lelonio.square.backend.BackendId.SPOTIFY -> R.string.backend_spotify
-                dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC -> R.string.backend_youtube
-            },
-        )
+        val serviceLabel = stringResource(R.string.backend_spotify)
         val ready = state as? MainViewModel.UiState.Ready
         val tabAccount = remember(serviceLabel, ready?.displayName, ready?.avatarUrl) {
             dev.lelonio.square.ui.components.TabAccount(
@@ -1579,33 +1400,6 @@ fun SquareApp(
                         if (navController.currentDestination?.route != Routes.PLAYLIST) {
                             navController.navigate(Routes.PLAYLIST) { launchSingleTop = true }
                         }
-                    }
-                }
-
-                // Back to the home page when the source changes: an open
-                // playlist, a search or a detail page all belong to the
-                // catalogue that was just swapped out.
-                var lastBackend by remember { mutableStateOf(backend) }
-                // Held up over the switch, so the page changing catalogue
-                // underneath is something that happens behind a curtain rather
-                // than a screen half of one source and half of the other.
-                var switching by remember { mutableStateOf(false) }
-                LaunchedEffect(backend) {
-                    if (backend != lastBackend) {
-                        lastBackend = backend
-                        switching = true
-                        navController.popBackStack(Routes.HOME, inclusive = false)
-                        // Held until the new source has actually answered, so
-                        // what appears behind it is a page rather than a page
-                        // being built — with a floor, so the splash is never a
-                        // flash, and a ceiling, because a cold session can take
-                        // longer than anyone will stare at a logo.
-                        kotlinx.coroutines.withTimeoutOrNull(3_000) {
-                            kotlinx.coroutines.delay(600)
-                            snapshotFlow { state }
-                                .first { it !is MainViewModel.UiState.Loading }
-                        }
-                        switching = false
                     }
                 }
 
@@ -1800,10 +1594,7 @@ fun SquareApp(
                                     }
                                 },
                                 backdrop = artBackdrop,
-                                youtubeMode =
-                                    backend == dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC,
                                 onRetryOnline = viewModel::retryOnline,
-                                youtubeHome = youtubeHome,
                                 shelves = homeShelves,
                                 shelvesLoading = homeShelvesLoading,
                                 podcastShelves = podcastShelves,
@@ -1823,48 +1614,6 @@ fun SquareApp(
                                         0, null, false, label, 0L,
                                     )
                                 },
-                                onPlayTrending = { tracks, index ->
-                                    val seed = tracks.getOrNull(index)
-                                    val youtube = seed != null && (
-                                        seed.uri.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.TRACK_PREFIX) ||
-                                            seed.uri.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.VIDEO_PREFIX)
-                                        )
-                                    if (seed == null || !youtube) {
-                                        onPlay(tracks, index, null, false, trendingLabel, 0L)
-                                    } else {
-                                        // A song picked from YouTube's shelves plays
-                                        // on into its radio, as YouTube Music does:
-                                        // the shelf in its own order was the same
-                                        // dozen songs every time, and none of them
-                                        // new (#180). The shelf itself when the
-                                        // radio is slow or will not come.
-                                        scope.launch {
-                                            val radio = kotlinx.coroutines.withTimeoutOrNull(3_000L) {
-                                                viewModel.radioFor(seed.uri)
-                                            }.orEmpty()
-                                            if (radio.isEmpty()) {
-                                                onPlay(tracks, index, null, false, trendingLabel, 0L)
-                                                return@launch
-                                            }
-                                            val queue = listOf(seed) + radio.filterNot { it.uri == seed.uri }
-                                            onPlay(queue, 0, viewModel.stationFor(seed.uri), true, radioOf(seed.name), 0L)
-                                        }
-                                    }
-                                },
-                                onPickYouTubeChip = viewModel::selectYouTubeChip,
-                                onLoadMoreYouTube = viewModel::loadMoreYouTubeHome,
-                                youtubeSignedIn = youtubeAccountName != null,
-                                onYouTubeSignIn = { showYouTubeLogin = true },
-                                onSwitchSource = {
-                                    preferences.setBackend(
-                                        if (backend == dev.lelonio.square.backend.BackendId.SPOTIFY)
-                                            dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC
-                                        else dev.lelonio.square.backend.BackendId.SPOTIFY,
-                                    )
-                                },
-                                onUseYouTube = {
-                                    preferences.setBackend(dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC)
-                                },
                                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                                 friends = friends,
                                 onOpenFriends = {
@@ -1878,29 +1627,7 @@ fun SquareApp(
                         }
 
                         composable(Routes.NEW) {
-                            // A source that lays out its own page of what is new
-                            // gets that page; the one below is built out of
-                            // Spotify's gateway and has nothing to show for any
-                            // other catalogue.
-                            LaunchedEffect(backend) { viewModel.loadNewEpisodes() }
-                            if (backend != dev.lelonio.square.backend.BackendId.SPOTIFY) {
-                                LaunchedEffect(backend) { viewModel.loadSourceNew() }
-                                val episodesTitle = stringResource(R.string.new_episodes)
-                                dev.lelonio.square.ui.home.SourceRowsPage(
-                                    title = newLabel,
-                                    rows = listOfNotNull(
-                                        dev.lelonio.square.backend.HomeRow(title = episodesTitle, tracks = newEpisodes)
-                                            .takeIf { newEpisodes.isNotEmpty() },
-                                    ) + sourceNew.rows,
-                                    loading = sourceNew.loading,
-                                    contentPadding = listPadding,
-                                    onPlay = { tracks, index ->
-                                        onPlay(tracks, index, null, false, newLabel, 0L)
-                                    },
-                                    onOpen = openList,
-                                )
-                                return@composable
-                            }
+                            LaunchedEffect(Unit) { viewModel.loadNewEpisodes() }
                             LaunchedEffect(webApi.connected) {
                                 viewModel.loadNewPage()
                                 viewModel.loadBrowse()
@@ -1937,21 +1664,6 @@ fun SquareApp(
                         }
 
                         composable(Routes.RADIO) {
-                            // The same for the stations; see the New tab above.
-                            if (backend != dev.lelonio.square.backend.BackendId.SPOTIFY) {
-                                LaunchedEffect(backend) { viewModel.loadSourceRadio() }
-                                dev.lelonio.square.ui.home.SourceRowsPage(
-                                    title = stringResource(R.string.tab_radio),
-                                    rows = sourceRadio.rows,
-                                    loading = sourceRadio.loading,
-                                    contentPadding = listPadding,
-                                    onPlay = { tracks, index ->
-                                        onPlay(tracks, index, null, false, radioLabel, 0L)
-                                    },
-                                    onOpen = openList,
-                                )
-                                return@composable
-                            }
                             LaunchedEffect(Unit) { viewModel.loadBrowse() }
                             RadioScreen(
                                 seeds = radioSeeds,
@@ -2071,7 +1783,7 @@ fun SquareApp(
                         }
 
                         composable(Routes.LIBRARY) {
-                            LaunchedEffect(backend, state is MainViewModel.UiState.Ready) { viewModel.syncListeningHistory() }
+                            LaunchedEffect(state is MainViewModel.UiState.Ready) { viewModel.syncListeningHistory() }
                             LibraryScreen(
                                 state = state,
                                 contentPadding = listPadding,
@@ -2081,7 +1793,6 @@ fun SquareApp(
                                 onLogOut = viewModel::logOut,
                                 onOpenPlaylist = openList,
                                 listeningEvents = listeningEvents,
-                                listeningFromSpotify = backend == dev.lelonio.square.backend.BackendId.SPOTIFY,
                                 playlistOrder = playlistOrder,
                                 pinned = pinnedPlaylists,
                                 canEdit = viewModel.canEditPlaylists,
@@ -2096,12 +1807,6 @@ fun SquareApp(
                                 albums = savedAlbums,
                                 podcasts = savedShows,
                                 onRetryOnline = viewModel::retryOnline,
-                                signInHint = backend == dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC &&
-                                    youtubeAccountName == null,
-                                onSignIn = { showYouTubeLogin = true },
-                                onUseYouTube = {
-                                    preferences.setBackend(dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC)
-                                },
                                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                                 onOpenArtist = { artist ->
                                     viewModel.openContext(
@@ -2129,17 +1834,7 @@ fun SquareApp(
                                 onDisconnectWebApi = viewModel::disconnectWebApi,
                                 onLogOut = viewModel::logOut,
                                 onShowTutorial = { showTutorial = true },
-                                language = language,
-                                onLanguage = setLanguage,
                                 onBack = { navController.popBackStack() },
-                                onYouTubeSignIn = { showYouTubeLogin = true },
-                                onYouTubeChannelChange = {
-                                    // A different channel is a different
-                                    // library and a different home: both were
-                                    // read for the one before it.
-                                    viewModel.refresh()
-                                    viewModel.loadYouTubeHome(force = true)
-                                },
                             )
                         }
 
@@ -2367,18 +2062,6 @@ fun SquareApp(
                     backdrop = pageBackdrop,
                     onReconnect = viewModel::connectWebApi,
                     onDismiss = viewModel::dismissWebApiExpiry,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = statusBar + 8.dp),
-                )
-                SessionExpiredNotice(
-                    visible = youtubeExpired && !youtubeExpiryDismissed && !showYouTubeLogin &&
-                        !(webApi.expired && !webApi.connecting),
-                    backdrop = pageBackdrop,
-                    onReconnect = { showYouTubeLogin = true },
-                    onDismiss = { youtubeExpiryDismissed = true },
-                    title = R.string.youtube_expired_title,
-                    body = R.string.youtube_expired_body,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = statusBar + 8.dp),
@@ -2633,18 +2316,10 @@ fun SquareApp(
                     // not — and everywhere else it falls back to the playing
                     // track, which is what those pages are tinted by.
                     val onDetail = route == Routes.PLAYLIST
-                    val detailArt = playlist.heroUrl ?: playlist.coverUrl ?: playlist.artworkUrl
+                    val detailArt = playlist.artworkUrl
                     val detailAccent by rememberArtworkColor(detailArt.takeIf { onDetail })
-                    // The colour of the page under the bar, where it has one: a
-                    // record's own, the catalogue's where there is one and the
-                    // picture's where there is not.
-                    val pageTint: Color? = when {
-                        !onDetail -> null
-                        playlist.tintHex != null -> runCatching {
-                            Color(android.graphics.Color.parseColor("#${playlist.tintHex}"))
-                        }.getOrNull()
-                        else -> detailAccent
-                    }
+                    // The colour of the page under the bar, where it has one.
+                    val pageTint: Color? = if (onDetail) detailAccent else null
                     // Off a detail page the bar is tinted by what is playing,
                     // which is what those pages are tinted by too.
                     val surfaceTint = pageTint ?: songAccent
@@ -3264,13 +2939,7 @@ fun SquareApp(
                                 // resolved before the app kept it — it is
                                 // looked up on the tap rather than left inert.
                                 onOpenAlbum = playback.mediaId
-                                    ?.takeIf {
-                                        it.startsWith("spotify:track:") ||
-                                            // YouTube has no lookup to fall back
-                                            // on: the record's address or nothing.
-                                            (it.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.TRACK_PREFIX) &&
-                                                playback.albumUri != null)
-                                    }
+                                    ?.takeIf { it.startsWith("spotify:track:") }
                                     ?.let { track ->
                                         {
                                             scope.launch {
@@ -3352,7 +3021,7 @@ fun SquareApp(
                                         val wanted = remote?.shuffle != true
                                         onRemote { id -> RemoteConnect.setShuffle(id, wanted) }
                                     } else {
-                                        if (backend == dev.lelonio.square.backend.BackendId.SPOTIFY && player is androidx.media3.session.MediaController) {
+                                        if (player is androidx.media3.session.MediaController) {
                                             player.sendCustomCommand(androidx.media3.session.SessionCommand(dev.lelonio.square.data.SmartShuffle.COMMAND, android.os.Bundle.EMPTY), android.os.Bundle.EMPTY)
                                         } else player?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
                                     }
@@ -3396,64 +3065,9 @@ fun SquareApp(
                                 onWantCredits = viewModel::loadCredits,
                                 onPlayQueueItem = { player?.seekTo(it, 0L) },
                                 queueActions = queueActions,
-                                reverb = reverb,
-                                // Speed and pitch are set as a pair because
-                                // PlaybackParameters carries both; changing one
-                                // has to carry the other through unchanged.
-                                onSpeed = {
-                                    setPlaybackParameters(
-                                        PlaybackParameters(it, currentParameters().pitch),
-                                    )
-                                },
-                                onPitch = {
-                                    setPlaybackParameters(
-                                        PlaybackParameters(currentParameters().speed, it),
-                                    )
-                                },
-                                onReverb = AudioEffects::setReverb,
-                                presets = presets,
-                                onApplyPreset = { preset ->
-                                    // Over any slider write still waiting, or
-                                    // that lands after it and undoes it.
-                                    effectsJob?.cancel()
-                                    pendingParameters = null
-                                    player?.playbackParameters =
-                                        PlaybackParameters(preset.speed, preset.pitch)
-                                    AudioEffects.setReverb(preset.reverbAmount)
-                                },
-                                onSavePreset = {
-                                    viewModel.saveEffectPreset(
-                                        it,
-                                        playback.speed,
-                                        playback.pitch,
-                                        reverb,
-                                    )
-                                },
-                                onDeletePreset = viewModel::deleteEffectPreset,
                                 backdrop = playerBackdrop,
                                 canvas = canvas,
-                                // The record's own artwork from the other
-                                // catalogue, where it has any: the tall picture
-                                // and the moving cover a song inherits from its
-                                // album. Null leaves the player with the square
-                                // cover it always had.
-                                // The colours filed with this artwork, for the
-                                // light that moves behind it; see CoverAura.
-                                catalogPalette = nowPlayingArt?.inkPalette.orEmpty(),
                                 onClipColumns = { clipColumns = it },
-                                coverHeroUrl = nowPlayingArt?.heroUrl,
-                                // Apple's moving cover only when that is the
-                                // source chosen, and moving covers are on.
-                                coverMotionUrl = nowPlayingArt?.motionUrl.takeIf {
-                                    canvasEnabled &&
-                                        coverSource == dev.lelonio.square.data.PreferencesStore.CoverSource.APPLE_MUSIC
-                                },
-                                coverSquareUrl = nowPlayingArt?.coverUrl,
-                                // Spotify's cover is the fallback, not the
-                                // first draft: while the catalogue is still
-                                // being asked, the player shows colour rather
-                                // than a picture it is about to replace.
-                                coverPending = nowPlayingArtPending,
                                 devices = devices,
                                 onAnotherDevice = remote != null,
                                 // Or playing from one of the listener's own
@@ -3474,11 +3088,7 @@ fun SquareApp(
                                 // came from: Spotify's station or YouTube
                                 // Music's, each meaningless to the other.
                                 onRadio = playback.mediaId
-                                    ?.takeIf {
-                                        (it.startsWith("spotify:track:") &&
-                                            backend == dev.lelonio.square.backend.BackendId.SPOTIFY) ||
-                                            (!it.startsWith("spotify:") && viewModel.hasRadio(it))
-                                    }
+                                    ?.takeIf { it.startsWith("spotify:track:") }
                                     ?.let { uri ->
                                         {
                                             scope.launch {
@@ -3513,13 +3123,9 @@ fun SquareApp(
                                         }
                                     },
                                 onOpenDevices = viewModel::openDevices,
-                                connectAvailable =
-                                    backend == dev.lelonio.square.backend.BackendId.SPOTIFY &&
-                                        // Offline there is no device to hand
-                                        // playback to, and no list to draw: the
-                                        // engine came up without a Connect
-                                        // device at all.
-                                        !offlineNow,
+                                // Offline there is no device to hand playback to, and no list to draw:
+                                // the engine came up without a Connect device at all.
+                                connectAvailable = !offlineNow,
                                 onCloseDevices = viewModel::closeDevices,
                                 onRefreshDevices = viewModel::refreshDevices,
                                 // The position goes with the request: a
@@ -3547,10 +3153,7 @@ fun SquareApp(
                                 // source the button is a plus instead and opens
                                 // the lists, liked songs among them.
                                 onToggleLike = playback.mediaId
-                                    ?.takeIf {
-                                        it.startsWith("spotify:") &&
-                                            backend == dev.lelonio.square.backend.BackendId.SPOTIFY
-                                    }
+                                    ?.takeIf { it.startsWith("spotify:") }
                                     ?.let { uri ->
                                     {
                                         viewModel.toggleLike(
@@ -3563,34 +3166,10 @@ fun SquareApp(
                                 },
                                 addToPlaylist = addToPlaylist,
                                 onPickPlaylist = viewModel::addToPlaylist,
-                                playlistEditAvailable =
-                                    backend == dev.lelonio.square.backend.BackendId.SPOTIFY ||
-                                        (viewModel.canEditPlaylists && !offlineNow &&
-                                            playback.mediaId?.startsWith("ytmusic:track:") == true),
-                                onWatchVideo = player
-                                    ?.takeIf {
-                                        // A video is streamed, so there is
-                                        // nothing to offer offline.
-                                        !offlineNow &&
-                                            playback.mediaId?.let { id ->
-                                                id.startsWith("ytmusic:track:") ||
-                                                    id.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.VIDEO_PREFIX)
-                                            } == true
-                                    }
-                                    ?.let { { YouTubeVideoMode.toggle(it) } },
-                                videoOn = videoOn || spotifyVideoOn,
-                                videoNotice = playback.mediaId
-                                    ?.takeIf { it.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.TRACK_PREFIX) }
-                                    ?.let { videoUnavailable[dev.lelonio.square.backend.youtube.YouTubeBackend.videoIdOfUri(it)] }
-                                    ?.let { reason ->
-                                        stringResource(
-                                            if (reason == YouTubeVideoMode.Unavailable.AGE_RESTRICTED) {
-                                                R.string.video_age_restricted
-                                            } else {
-                                                R.string.video_unavailable
-                                            },
-                                        )
-                                    },
+                                playlistEditAvailable = true,
+                                onWatchVideo = null,
+                                videoOn = spotifyVideoOn,
+                                videoNotice = null,
                                 videoPlayer = player,
                                 videoAttachKey = spotifyVideoGeneration,
                             )
@@ -3669,20 +3248,6 @@ fun SquareApp(
                         ) {
                             viewModel.openEditPlaylist(shownPlaylist)
                             playlistMenu = null
-                        }
-                        // The whole playlist in one link. yt-dlp and the apps
-                        // built on it expand a playlist URL themselves, so this
-                        // is the entire "download an album" feature.
-                        if (backend == dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC) {
-                            val label = if (downloaderInstalled(context)) {
-                                stringResource(R.string.download_with)
-                            } else {
-                                stringResource(R.string.download_get_app)
-                            }
-                            TrackSheetAction(label, PhosphorIcons.Regular.Download) {
-                                playlistMenu = null
-                                sendForDownload(context, shownPlaylist.openLink())
-                            }
                         }
                         // Keeping the page on the phone lives here rather
                         // than under the cover: the reference has no button for
@@ -3874,12 +3439,8 @@ fun SquareApp(
                             trackMenu = null
                             onEnqueue(menu.track)
                         }
-                        // Writing to a playlist needs the account: Spotify's
-                        // Web API, or a signed-in YouTube Music. With no
-                        // network the entry would only ever fail.
-                        if ((backend == dev.lelonio.square.backend.BackendId.SPOTIFY ||
-                                viewModel.canEditPlaylists) && !offlineNow
-                        ) {
+                        // Writing to a playlist needs Spotify's Web API. With no network the entry would fail.
+                        if (!offlineNow) {
                             TrackSheetAction(stringResource(R.string.add_to_playlist), PhosphorIcons.Regular.Plus) {
                                 trackMenu = null
                                 viewModel.openAddToPlaylist(menu.track.uri, menu.track.name)
@@ -3989,24 +3550,6 @@ fun SquareApp(
                             clipboard.setText(AnnotatedString(menu.track.openLink()))
                         }
 
-                        // YouTube only. A Spotify link handed to a downloader
-                        // is a link it cannot do anything with, so offering the
-                        // action there would be offering a failure.
-                        if (backend == dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC) {
-                            // Says which app it will open, and says the other
-                            // thing when there is no app to open: a row that
-                            // promised a download and delivered a web page
-                            // would be the entry lying about what it does.
-                            val label = if (downloaderInstalled(context)) {
-                                stringResource(R.string.download_with)
-                            } else {
-                                stringResource(R.string.download_get_app)
-                            }
-                            TrackSheetAction(label, PhosphorIcons.Regular.Download) {
-                                trackMenu = null
-                                sendForDownload(context, menu.track.openLink())
-                            }
-                        }
                         if (menu.removable) {
                             TrackSheetAction(
                                 stringResource(R.string.remove_from_playlist),
@@ -4081,114 +3624,13 @@ fun SquareApp(
                 // The sheets asked for from anywhere in the app.
                 sheetHost.Sheets()
 
-                // The curtain. Over the whole app, under nothing.
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = switching,
-                    enter = androidx.compose.animation.fadeIn(tween(180)),
-                    exit = androidx.compose.animation.fadeOut(tween(420)),
-                    modifier = Modifier.zIndex(20f),
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            // Opaque, using the same light/dark ground as the pages.
-                            .background(dev.lelonio.square.ui.theme.pageGround()),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            dev.lelonio.square.ui.components.AppGlyph(64.dp)
-                            dev.lelonio.square.ui.components.SquareWordmark(height = 28.dp)
-                            // Which source is being opened, named and marked:
-                            // the whole point of the wait is that the app is
-                            // becoming a different one, and a bare spinner says
-                            // nothing about that.
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    when (backend) {
-                                        dev.lelonio.square.backend.BackendId.SPOTIFY ->
-                                            PhosphorIcons.Regular.SpotifyLogo
-                                        dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC ->
-                                            PhosphorIcons.Regular.YoutubeLogo
-                                    },
-                                    contentDescription = null,
-                                    tint = Ink,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Text(
-                                    stringResource(
-                                        when (backend) {
-                                            dev.lelonio.square.backend.BackendId.SPOTIFY ->
-                                                R.string.backend_spotify
-                                            dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC ->
-                                                R.string.backend_youtube
-                                        },
-                                    ),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = Ink,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Above everything, bars and player included: until it is done
-                // there is nothing underneath worth reaching, and on a fresh
-                // install most of what is underneath does not work yet.
-                //
-                // Above the tutorial too, and asked first: everything the
-                // tutorial explains is Spotify's setup, so the source has to be
-                // settled before any of it is worth walking through.
-                // Over everything, like the tutorial: it is Google's own sign-in
-                // page and half-covering it would be the wrong thing to do with
-                // a page someone is typing a password into.
-                if (showYouTubeLogin) {
-                    val account = remember(context) {
-                        (context.applicationContext as dev.lelonio.square.SquareApplication)
-                            .youtubeAccount
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(androidx.compose.ui.graphics.Color(0xFF101012)),
-                    ) {
-                        dev.lelonio.square.backend.youtube.YouTubeLoginScreen(
-                            account = account,
-                            onDone = {
-                                showYouTubeLogin = false
-                                // The library is the whole point of signing in,
-                                // and it was read as the signed-out account.
-                                viewModel.refresh()
-                            },
-                        )
-                    }
-                }
-
-                if (!backendChosen) {
-                    BackendChoiceScreen(onChoose = preferences::setBackend)
-                } else if (
-                    // Every step of it is Spotify's setup — the Premium
-                    // account, the login, the registered application — so on
-                    // YouTube Music it would be five screens of instructions
-                    // for something the user just chose not to use. Still
-                    // reachable from the settings, which is where someone who
-                    // means to switch to Spotify would go.
-                    showTutorial ||
-                    (!onboarded && backend == dev.lelonio.square.backend.BackendId.SPOTIFY)
-                ) {
+                if (showTutorial || !onboarded) {
                     OnboardingScreen(
                         state = state,
                         webApi = webApi,
                         onLogIn = viewModel::logIn,
                         onClientIdChange = viewModel::onWebApiClientIdChange,
                         onConnectWebApi = { viewModel.connectWebApi() },
-                        language = language,
-                        onLanguage = setLanguage,
                         onFinish = {
                             showTutorial = false
                             viewModel.setOnboarded(true)

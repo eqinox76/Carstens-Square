@@ -59,12 +59,7 @@ object LocalLibrary {
      * media type. Asking for audio alone is the whole point of the newer one:
      * this app has no business seeing photographs.
      */
-    val permission: String =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_AUDIO
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        }
+    val permission: String = Manifest.permission.READ_MEDIA_AUDIO
 
     fun granted(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
@@ -193,12 +188,8 @@ object LocalLibrary {
                     append("${MediaStore.Audio.Media.DURATION} > 0 AND ${MediaStore.Audio.Media.IS_RINGTONE} = 0 ")
                     append("AND ${MediaStore.Audio.Media.IS_NOTIFICATION} = 0 AND ${MediaStore.Audio.Media.IS_ALARM} = 0 ")
                     append("AND ${MediaStore.Audio.Media.IS_PODCAST} = 0")
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        append(" AND ${MediaStore.Audio.Media.IS_AUDIOBOOK} = 0")
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        append(" AND ${MediaStore.Audio.Media.IS_RECORDING} = 0")
-                    }
+                    append(" AND ${MediaStore.Audio.Media.IS_AUDIOBOOK} = 0")
+                    append(" AND ${MediaStore.Audio.Media.IS_RECORDING} = 0")
                 },
                 null,
                 "${MediaStore.Audio.Media.DATE_ADDED} DESC",
@@ -263,12 +254,7 @@ object LocalLibrary {
         if (albumId <= 0) null else "content://media/external/audio/albumart/$albumId"
 
     private fun collection() =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-        } else {
-            @Suppress("DEPRECATION")
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        }
+        MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
 
     private const val TAG = "LocalLibrary"
 }

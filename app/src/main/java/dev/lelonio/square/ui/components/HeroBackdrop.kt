@@ -1,19 +1,13 @@
 package dev.lelonio.square.ui.components
 
-import kotlinx.coroutines.flow.collectLatest
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.TransformOrigin
+
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -42,7 +36,9 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -74,10 +70,6 @@ fun HeroBackdrop(
     /** The tone the picture ends on, which is the page's own. */
     pageColor: Color,
     modifier: Modifier = Modifier,
-    /** The cover as a moving picture, where there is one; see [MotionCover]. */
-    motionUrl: String? = null,
-    /** False holds the moving cover still where it is; see [MotionCover]'s playing. */
-    motionPlaying: Boolean = true,
     /**
      * Whether the picture is still being looked up.
      *
@@ -140,23 +132,6 @@ fun HeroBackdrop(
 ) {
     // Black over a dark page and white over a light one; see scrimColor.
     val scrim = dev.lelonio.square.ui.theme.scrimColor()
-    // What the moving cover is showing now, for the blur and the extension;
-    // empty, and the still used, until it has shown something.
-    val motion = remember(motionUrl) { MotionFrames() }
-    // How far the newest copy has come in over the one before it, run again
-    // from nothing each time one arrives, for about as long as the next takes
-    // to come. Read only while drawing; see MotionFrames.previous.
-    val frameFade = remember(motion) { androidx.compose.animation.core.Animatable(1f) }
-    LaunchedEffect(motion) {
-        androidx.compose.runtime.snapshotFlow { motion.latest.value }.collectLatest { frame ->
-            if (frame == null) return@collectLatest
-            frameFade.snapTo(0f)
-            frameFade.animateTo(
-                1f,
-                tween(MOTION_FRAME_FADE_MS, easing = androidx.compose.animation.core.LinearEasing),
-            )
-        }
-    }
     // Every copy of the picture this draws, loaded together and swapped
     // together. Each used to load on its own, and the small ones arrived
     // first: on a change of song the extension and the blur were already the
@@ -204,11 +179,9 @@ fun HeroBackdrop(
         if (extended && artworkUrl != null) {
             PictureExtension(
                 art = art,
-                motion = motion,
                 imageAspect = imageAspect,
                 softenFrom = softenFrom,
                 softenTo = softenTo,
-                fade = { frameFade.value },
             )
         }
         if (imageAspect != null && fadeToPage) {
@@ -267,24 +240,6 @@ fun HeroBackdrop(
         ) {
         CoverFill(art = art, modifier = Modifier.fillMaxSize())
 
-        // The moving cover over the still one, which stays underneath as what is
-        // shown until the first frame arrives.
-        if (motionUrl != null) {
-            MotionCover(
-                url = motionUrl,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clipToBounds()
-                    .graphicsLayer {
-                        scaleX = zoom
-                        scaleY = zoom
-                        transformOrigin = TransformOrigin(0.5f, 0f)
-                    },
-                onFrame = motion::take,
-                playing = motionPlaying,
-            )
-        }
-
         if (artworkUrl != null) {
             Crossfade(
                 targetState = art,
@@ -328,49 +283,22 @@ fun HeroBackdrop(
                         )
                         layout(constraints.maxWidth, full) { placeable.place(0, top) }
                     }
-                    .then(if (motionUrl != null) Modifier.smoothedUp() else Modifier)
-                    // A layer of its own while the cover moves, which the
-                    // blend below adds into; smoothedUp already is one where
-                    // it applies.
-                    .then(
-                        if (motionUrl != null) {
-                            Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        } else {
-                            Modifier
-                        },
-                    )
                     // Compose the bitmap and its alpha mask in one shader:
                     // no header-sized offscreen render target on each redraw.
                     .drawWithCache {
-                        val frame = motion.latest.value
-                        val before = motion.previous.value
                         val top = shift[0]
                         // Built for the whole height, as before, and drawn
                         // moved up by what this box starts below the top.
                         val whole = androidx.compose.ui.geometry.Size(size.width, size.height + top)
                         val brush = maskedPictureBrush(
-                            frame?.soft ?: blur,
+                            blur,
                             shown.zoom,
                             whole,
                             stops,
                         )
-                        val earlier = before?.let { maskedPictureBrush(it.soft, shown.zoom, whole, stops) }
                         onDrawBehind {
                             translate(top = -top) {
-                                val at = androidx.compose.ui.geometry.Offset(0f, top)
-                                if (earlier == null) {
-                                    drawRect(brush = brush, topLeft = at, size = size)
-                                } else {
-                                    // The two copies mixed, not stacked: the one
-                                    // before at what is left of it, the newest
-                                    // added at its share. Same mask on both, so
-                                    // the sum keeps the mask's own opacity; laid
-                                    // one over the other, the fade went see-through
-                                    // halfway and the page showed in it.
-                                    val share = frameFade.value
-                                    drawRect(brush = earlier, topLeft = at, size = size, alpha = 1f - share)
-                                    drawRect(brush = brush, topLeft = at, size = size, alpha = share, blendMode = BlendMode.Plus)
-                                }
+                                drawRect(brush = brush, topLeft = androidx.compose.ui.geometry.Offset(0f, top), size = size)
                             }
                         }
                     },
@@ -587,12 +515,9 @@ private const val COVER_PX = 1600
 @Composable
 private fun PictureExtension(
     art: ArtSet?,
-    motion: MotionFrames,
     imageAspect: Float?,
     softenFrom: Float,
     softenTo: Float,
-    /** How far the newest frame has come in over the one before; see MotionFrames. */
-    fade: () -> Float,
 ) {
     Crossfade(
         targetState = art,
@@ -601,42 +526,17 @@ private fun PictureExtension(
         modifier = Modifier.fillMaxSize(),
     ) { shown ->
         val image = shown?.edge ?: return@Crossfade
-        // Whether the cover is moving, not each frame of it: read in
-        // composition, the frames themselves would recompose this every time.
-        val moving by remember(motion) { androidx.compose.runtime.derivedStateOf { motion.latest.value != null } }
-        // Two of it while the cover moves: the frame before underneath, and the
-        // newest coming in over it. Only the top one's opacity is animated,
-        // which costs a composite and not a redraw: each copy is blurred once,
-        // when it arrives, and the colours under the cover glide from one to
-        // the next instead of stepping every time a copy is read.
-        if (moving) {
-            ExtensionLayer(
-                image = image,
-                imageZoom = shown.zoom,
-                imageAspect = imageAspect,
-                softenFrom = softenFrom,
-                softenTo = softenTo,
-                moving = true,
-                frame = { (motion.previous.value ?: motion.latest.value)?.sharp },
-                opacity = { 1f },
-                fades = false,
-            )
-        }
         ExtensionLayer(
             image = image,
             imageZoom = shown.zoom,
             imageAspect = imageAspect,
             softenFrom = softenFrom,
             softenTo = softenTo,
-            moving = moving,
-            frame = { motion.latest.value?.sharp },
-            opacity = fade,
-            fades = moving,
         )
     }
 }
 
-/** One copy of [PictureExtension], from [frame] or the still [image]. */
+/** One copy of [PictureExtension], from [image]. */
 @Composable
 private fun ExtensionLayer(
     image: ImageBitmap,
@@ -644,17 +544,8 @@ private fun ExtensionLayer(
     imageAspect: Float?,
     softenFrom: Float,
     softenTo: Float,
-    moving: Boolean,
-    frame: () -> ImageBitmap?,
-    opacity: () -> Float,
-    fades: Boolean,
 ) {
         val extension = remember { ExtensionPicture() }
-        // Laid out from just above where the extension starts, not from the
-        // top of the screen. The blur that smooths a moving cover's copies is
-        // paid by the pixel, and over the whole screen it was blurring the
-        // height of the cover too, where nothing of this is drawn, on every
-        // new frame of it.
         val shift = remember { floatArrayOf(0f) }
         Box(
             Modifier
@@ -670,8 +561,6 @@ private fun ExtensionLayer(
                     )
                     layout(constraints.maxWidth, full) { placeable.place(0, top) }
                 }
-                .then(if (fades) Modifier.graphicsLayer { alpha = opacity() } else Modifier)
-                .then(if (moving) Modifier.smoothedUp() else Modifier)
                 .drawBehind {
                     val shifted = shift[0]
                     translate(top = -shifted) {
@@ -712,8 +601,7 @@ private fun ExtensionLayer(
                     }
 
                     // The slot crops the picture to fill it, centred; so does this.
-                    // The moving cover's frame while it plays; see MotionFrames.
-                    val source = frame() ?: image
+                    val source = image
                     val w = source.width
                     val h = source.height
                     val slotRatio = if (slotHeight > 0f) size.width / slotHeight else 1f
@@ -941,145 +829,8 @@ private class ExtensionPicture {
  *
  * Read only while drawing, so a new frame is a redraw and nothing more.
  */
-private class MotionFrames {
-    class Frame(val sharp: ImageBitmap, val soft: ImageBitmap)
-
-    val latest = mutableStateOf<Frame?>(null)
-
-    /**
-     * The copy before [latest], which the newest fades in over. A copy is read
-     * every few frames of the cover, and drawn one after the other the colours
-     * under it changed in steps.
-     */
-    val previous = mutableStateOf<Frame?>(null)
-
-    private var blend: FloatArray? = null
-    private var blendWidth = 0
-    private var blendHeight = 0
-
-    fun take(bitmap: android.graphics.Bitmap) {
-        val width = bitmap.width
-        val height = bitmap.height
-        val pixels = IntArray(width * height)
-        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-
-        val kept = blend?.takeIf { blendWidth == width && blendHeight == height }
-        val running = kept ?: FloatArray(pixels.size * 3).also {
-            blend = it
-            blendWidth = width
-            blendHeight = height
-        }
-        // The first copy is taken as it is: there is nothing to blend it with.
-        val follow = if (kept == null) 1f else FRAME_FOLLOW
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            running[i * 3] += (((c shr 16) and 0xFF) - running[i * 3]) * follow
-            running[i * 3 + 1] += (((c shr 8) and 0xFF) - running[i * 3 + 1]) * follow
-            running[i * 3 + 2] += ((c and 0xFF) - running[i * 3 + 2]) * follow
-            pixels[i] = (0xFF shl 24) or
-                (running[i * 3].roundToInt().coerceIn(0, 255) shl 16) or
-                (running[i * 3 + 1].roundToInt().coerceIn(0, 255) shl 8) or
-                running[i * 3 + 2].roundToInt().coerceIn(0, 255)
-        }
-        val smooth = android.graphics.Bitmap
-            .createBitmap(pixels, width, height, android.graphics.Bitmap.Config.ARGB_8888)
-        val next = Frame(smooth.asImageBitmap(), softened(smooth).asImageBitmap())
-        // Both at once, so nothing is drawn with the new copy and the old
-        // "before" in between.
-        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
-            previous.value = latest.value
-            latest.value = next
-        }
-    }
-
-    /**
-     * About as soft as the still's blurred copy: that one is blurred by ten
-     * pixels across two hundred and forty, and this is two passes of four
-     * across ninety-six.
-     */
-    private fun softened(bitmap: android.graphics.Bitmap): android.graphics.Bitmap {
-        val width = bitmap.width
-        val height = bitmap.height
-        val pixels = IntArray(width * height)
-        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-        val scratch = pixels.copyOf()
-        // Only the lower rows: this copy is shown under the cover's fade and
-        // masked away above it, so blurring the top was work nobody saw.
-        val firstRow = (height * SOFT_ROWS_FROM).toInt()
-        repeat(2) {
-            boxBlur(pixels, scratch, width, height, horizontal = true, firstRow = firstRow)
-            boxBlur(scratch, pixels, width, height, horizontal = false, firstRow = firstRow)
-        }
-        return android.graphics.Bitmap.createBitmap(pixels, width, height, android.graphics.Bitmap.Config.ARGB_8888)
-    }
-
-    private fun boxBlur(from: IntArray, to: IntArray, width: Int, height: Int, horizontal: Boolean, firstRow: Int = 0) {
-        val radius = FRAME_SOFTEN
-        for (y in firstRow until height) {
-            for (x in 0 until width) {
-                var red = 0
-                var green = 0
-                var blue = 0
-                var count = 0
-                for (d in -radius..radius) {
-                    val sx = if (horizontal) (x + d).coerceIn(0, width - 1) else x
-                    val sy = if (horizontal) y else (y + d).coerceIn(0, height - 1)
-                    val c = from[sy * width + sx]
-                    red += (c shr 16) and 0xFF
-                    green += (c shr 8) and 0xFF
-                    blue += c and 0xFF
-                    count++
-                }
-                to[y * width + x] = (0xFF shl 24) or
-                    ((red / count) shl 16) or ((green / count) shl 8) or (blue / count)
-            }
-        }
-    }
-}
-
-/**
- * A blur over what is drawn from [MotionFrames]' copies, on the GPU.
- *
- * Those copies are a few dozen pixels across and drawn the width of the
- * screen, and stretched that far even a smooth picture shows the stretch: the
- * shading between neighbouring pixels runs in straight lines, and where the
- * lines meet the eye sees a grid of squares down the fade. Twice as many
- * pixels only made the grid finer. Blurred by a little more than the grid's
- * own size, the lines bend and the squares are gone. Android 12 and later;
- * before that the copies are drawn as they are.
- */
-private fun Modifier.smoothedUp(): Modifier =
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-        graphicsLayer {
-            renderEffect = androidx.compose.ui.graphics.BlurEffect(SMOOTH_PX, SMOOTH_PX, androidx.compose.ui.graphics.TileMode.Clamp)
-        }
-    } else {
-        this
-    }
-
 /** About one and a half of a copy's pixels, as drawn on a phone's screen. */
 private const val SMOOTH_PX = 20f
-
-/** Where in a frame [MotionFrames]' soft copy starts to be seen, with room to spare. */
-private const val SOFT_ROWS_FROM = 0.4f
-
-/** The radius of each pass of [MotionFrames]' blur, in the copy's pixels: as soft as before, at twice the width. */
-private const val FRAME_SOFTEN = 4
-
-/**
- * How far each copy of a frame moves [MotionFrames]' blend towards itself: at
- * about seven copies a second, close to half the way each time, so the colours
- * glide after the cover a fraction of a second behind instead of stepping.
- */
-private const val FRAME_FOLLOW = 0.45f
-
-/**
- * How long a copy of a moving cover takes to come in over the one before:
- * a little under the time between copies (see MotionCover's FRAME_EVERY_MS,
- * plus the moment the copy itself takes), so one has finished arriving before
- * the next starts.
- */
-private const val MOTION_FRAME_FADE_MS = 140
 
 /** The same cropped picture and DstIn fade, without an intermediate surface. */
 private fun maskedPictureBrush(
@@ -1219,20 +970,6 @@ private fun Modifier.pictureSlot(aspect: Float): Modifier =
 private const val SLOT_FADE = 0.10f
 private const val SLOT_BLUR_LEAD = 0.03f
 private const val SLOT_BLUR_TAIL = 0.05f
-
-/**
- * How far down the other catalogue's tall pictures stop being sharp, as a
- * fraction of their height — measured on them, where the blur they carry for
- * their own player's controls begins.
- */
-private const val TALL_ART_SOFT_FROM = 0.70f
-
-/**
- * The enlargement that puts that blur where this slot's own begins: see
- * HeroBackdrop's `zoom`.
- */
-const val TALL_ART_ZOOM = (1f - SLOT_FADE - SLOT_BLUR_LEAD) / TALL_ART_SOFT_FROM
-
 
 private fun fading(from: Float, to: Float): Array<Pair<Float, Color>> {
     val steps = 8

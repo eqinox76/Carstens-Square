@@ -60,7 +60,6 @@ import com.adamglin.phosphoricons.regular.Waveform
 import com.adamglin.phosphoricons.regular.DownloadSimple
 import com.adamglin.phosphoricons.regular.Devices
 import dev.lelonio.square.R
-import dev.lelonio.square.data.AppLanguages
 import dev.lelonio.square.ui.MainViewModel
 import dev.lelonio.square.ui.components.AppGlyph
 import dev.lelonio.square.ui.components.FilterChip
@@ -96,9 +95,6 @@ fun OnboardingScreen(
     onLogIn: () -> Unit,
     onClientIdChange: (String) -> Unit,
     onConnectWebApi: () -> Unit,
-    /** The chosen language tag, empty for the phone's own. */
-    language: String,
-    onLanguage: (String) -> Unit,
     onFinish: () -> Unit,
 ) {
     var step by remember { mutableIntStateOf(0) }
@@ -155,7 +151,7 @@ fun OnboardingScreen(
         ) { shown ->
             Column(Modifier.fillMaxWidth()) {
                 when (pages.getOrElse(shown) { Page.DONE }) {
-                    Page.WELCOME -> Welcome(language, onLanguage)
+                    Page.WELCOME -> Welcome()
                     Page.LOG_IN -> LogIn(
                         loggedIn = loggedIn,
                         connecting = state is MainViewModel.UiState.Loading,
@@ -192,14 +188,11 @@ private const val WORK_STEPS = 3
 private fun stepOf(index: Int): String = stringResource(R.string.onboarding_step_of, index, WORK_STEPS)
 
 @Composable
-private fun Welcome(language: String, onLanguage: (String) -> Unit) {
+private fun Welcome() {
     AppIcon()
     Spacer(Modifier.height(24.dp))
     SquareWordmark(height = 26.dp)
     ProseText(stringResource(R.string.onboarding_welcome_1))
-    // First screen, before a word of the setup: someone who cannot read this
-    // page is exactly the person who needs the picker.
-    LanguageChips(language, LocalSetupBackdrop.current, onLanguage)
     Note(stringResource(R.string.onboarding_welcome_2))
 }
 
@@ -561,58 +554,6 @@ private fun Done() {
     StepHeader(stringResource(R.string.onboarding_done_title), icon = PhosphorIcons.Regular.CheckCircle)
     ProseText(stringResource(R.string.onboarding_done_1))
     Note(stringResource(R.string.onboarding_done_3))
-}
-
-/**
- * The languages, as a row of the app's own chips.
- *
- * Chips rather than the list the settings screen uses: this is one line of a
- * page that is mostly prose, and a seven-row list here would read as the first
- * task rather than as a choice already made for most people.
- */
-/**
- * The language, as a settings group: every one the app speaks, the chosen one
- * ticked, all in view. A row of chips scrolling off the side was a filter
- * bar, not a question asked once.
- */
-@Composable
-private fun LanguageChips(language: String, backdrop: dev.lelonio.square.ui.glass.backdrop.Backdrop, onLanguage: (String) -> Unit) {
-    val systemName = stringResource(R.string.system_language)
-    // A section header over the group, as in the settings.
-    Text(
-        stringResource(R.string.language).uppercase(),
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-        color = InkDim,
-        modifier = Modifier.padding(top = 28.dp, start = 16.dp, bottom = 8.dp),
-    )
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .setupCard(),
-    ) {
-        AppLanguages.forEachIndexed { i, (tag, name) ->
-            if (i > 0) ListDivider()
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .pressable({ onLanguage(tag) }, pressedScale = 0.99f)
-                    .padding(horizontal = 16.dp, vertical = 17.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    name.ifEmpty { systemName },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
-                    color = Ink,
-                    modifier = Modifier.weight(1f),
-                )
-                if (tag == language) {
-                    Icon(PhosphorIcons.Regular.Check, contentDescription = null, tint = Ink, modifier = Modifier.size(18.dp))
-                }
-            }
-        }
-    }
 }
 
 private const val DASHBOARD_URL = "https://developer.spotify.com/dashboard"

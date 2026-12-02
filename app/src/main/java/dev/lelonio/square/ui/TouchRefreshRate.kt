@@ -52,13 +52,7 @@ internal class TouchRefreshRate(private val activity: Activity) {
         return fastest.modeId
     }
 
-    @Suppress("DEPRECATION")
-    private fun display(): Display? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            activity.display
-        } else {
-            activity.windowManager.defaultDisplay
-        }
+    private fun display(): Display? = activity.display
 
     private fun request(modeId: Int) {
         if (modeId == requested) return

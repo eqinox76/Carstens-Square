@@ -357,14 +357,6 @@ fun PlayerScreen(
     /** Whether the listener has asked to watch rather than listen. */
     videoMode: Boolean = false,
     onToggleVideo: () -> Unit = {},
-    reverb: Float,
-    onSpeed: (Float) -> Unit,
-    onPitch: (Float) -> Unit,
-    onReverb: (Float) -> Unit,
-    presets: List<dev.lelonio.square.playback.EffectPreset>,
-    onApplyPreset: (dev.lelonio.square.playback.EffectPreset) -> Unit,
-    onSavePreset: (String) -> Unit,
-    onDeletePreset: (String) -> Unit,
     /**
      * The app-wide backdrop, shared rather than built here: this screen covers
      * the same blurred artwork the rest of the app already draws, and recording
@@ -373,43 +365,7 @@ fun PlayerScreen(
     backdrop: Backdrop,
     /** The track's Canvas clip, or null when it has none. */
     canvas: dev.lelonio.square.data.CanvasClip?,
-    /**
-     * The tall picture the record carries, where the catalogue has one.
-     *
-     * A song has one square cover and nothing else; the extended artwork
-     * belongs to its album, which is where the reference's own player takes it
-     * from as well. Null falls back to the square cover.
-     */
-    /** The colours the catalogue filed with this artwork; see CoverAura. */
-    catalogPalette: List<String> = emptyList(),
-    /**
-     * The foot of the Canvas, across its width, as it plays.
-     *
-     * The field this player sits on is built from the cover, and a Canvas is
-     * very often nothing like its sleeve: the clip faded into a colour that was
-     * not in it. Empty whenever no clip is showing, which puts the cover's own
-     * colours back.
-     */
     onClipColumns: (List<Color>) -> Unit = {},
-    coverHeroUrl: String? = null,
-    /** And the moving version of it, for the records that have one. */
-    coverMotionUrl: String? = null,
-    /**
-     * The catalogue's own square scan, for the records with no tall picture.
-     *
-     * Better than falling straight back to the cover the queue carries: that
-     * one is sized for a list row, and this screen enlarges whatever it is
-     * given to fill a phone.
-     */
-    coverSquareUrl: String? = null,
-    /**
-     * The other catalogue has not answered yet.
-     *
-     * Holds the queue's own cover back for that moment: it is the fallback, and
-     * drawing it first only to replace it with a sharper copy of the same
-     * picture is the swap the listener sees.
-     */
-    coverPending: Boolean = false,
     /** See MiniPlayer: the cover is shared with the bar this screen grew out of. */
     sharedScope: androidx.compose.animation.SharedTransitionScope? = null,
     animatedScope: androidx.compose.animation.AnimatedVisibilityScope? = null,
@@ -489,15 +445,6 @@ fun PlayerScreen(
     onAnotherDevice: Boolean = false,
 ) {
     var panel by remember { mutableStateOf(PlayerPanel.NONE) }
-    // The official SDK mixes its own audio: no effects or karaoke reach it.
-    val sdkPlayback by dev.lelonio.square.playback.websdk.WebSdkRecovery.inUse.collectAsStateWithLifecycle()
-    LaunchedEffect(sdkPlayback) {
-        if (sdkPlayback && panel == PlayerPanel.EFFECTS) panel = PlayerPanel.NONE
-    }
-
-    /** Bumped to open the karaoke control; see KaraokeDial. */
-    var karaokeExpand by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-
 
 
     // The one panel whose contents are fetched rather than already here, and
@@ -573,21 +520,11 @@ fun PlayerScreen(
     // frame of it had that whole layer recorded again and every pane over it
     // blurred again; behind this much glass the motion is only a shimmer, and
     // it was costing the player half its frames.
-    val coverMoving = coverMotionUrl != null && canvas == null
     var qualityOpen by remember { mutableStateOf(false) }
     var qualityAnchor by remember { mutableStateOf(androidx.compose.ui.unit.IntRect.Zero) }
     val qualityTrigger = dev.lelonio.square.ui.components.rememberGlassMenuTrigger()
-    val upperBackdrop = when {
-        panel != PlayerPanel.NONE -> groundBackdrop
-        coverMoving -> groundBackdrop
-        else -> glassBackdrop
-    }
-    // The panes below it too. The cover's picture carries on under it to the
-    // foot of the screen, moving with it, so the layer changed under the title,
-    // the transport and the tabs with every frame as well, and each of them
-    // redid its blur and its lens: a trace of the player over a moving cover
-    // counted close to a hundred render passes a frame.
-    val lowerBackdropMoving = if (coverMoving) groundBackdrop else lowerBackdropAlone
+    val upperBackdrop = if (panel != PlayerPanel.NONE) groundBackdrop else glassBackdrop
+    val lowerBackdropMoving = lowerBackdropAlone
     // Behind a panel every pane reads the same layer: the ground, the cover
     // blurred over the whole screen, which is near enough one colour from top
     // to bottom. The round buttons beside the lyrics read the cover's own
@@ -601,7 +538,7 @@ fun PlayerScreen(
     // cover had them in the record's colour. The ground only where the cover's
     // layer moves (a clip, a moving cover): there it would be blurred again
     // with every frame.
-    val lowerBackdrop = if (panel != PlayerPanel.NONE && (showingClip || coverMoving)) {
+    val lowerBackdrop = if (panel != PlayerPanel.NONE && showingClip) {
         panelBackdrop
     } else {
         lowerBackdropMoving
@@ -704,12 +641,7 @@ fun PlayerScreen(
     // blue — a light behind the cover in a colour the cover does not contain.
     // Theirs were chosen to sit on this picture, and they are the four the
     // reference itself uses.
-    val catalogAura = remember(catalogPalette) {
-        catalogPalette.mapNotNull { hex ->
-            runCatching { Color(android.graphics.Color.parseColor("#$hex")) }.getOrNull()
-        }
-    }
-    val auraColors = if (canvas == null && catalogAura.isNotEmpty()) catalogAura else readPalette
+    val auraColors = readPalette
 
     // The tone the cover fades into, worked out the same way the pages do it.
     val coverAccent by dev.lelonio.square.ui.theme.rememberArtworkColor(state.artworkUrl)
@@ -827,22 +759,9 @@ fun PlayerScreen(
                 // and nothing of the picture itself — which was a stand-in for
                 // an image the app had all along.
                 dev.lelonio.square.ui.components.HeroBackdrop(
-                    artworkUrl = coverHeroUrl
-                        ?: coverSquareUrl
-                        ?: state.artworkUrl.takeIf { !coverPending },
-                    // The moving cover only while the player is standing
-                    // still. Otherwise its TextureView goes black for the
-                    // length of the closing animation and is the last thing
-                    // left on screen — see LocalPlayerSettled. The still
-                    // picture underneath is what the travel shows instead, and
-                    // at that size and speed the swap is invisible.
-                    motionUrl = coverMotionUrl.takeIf { LocalPlayerSettled.current },
-                    // And still behind a panel, as a Canvas is, where it stands
-                    // rather than taken away; see MotionCover's playing.
-                    motionPlaying = !panelOpen,
+                    artworkUrl = state.artworkUrl,
                     title = state.title,
                     pageColor = coverTone,
-                    pending = coverPending,
                     // Where the picture stops being a picture. It runs longer
                     // when it is the only one on the screen — there is no sleeve
                     // over it to look at, so it has to hold the top of the
@@ -893,11 +812,7 @@ fun PlayerScreen(
                     // The tall picture comes with a blur of its own well above
                     // where this one fades; enlarged until the two coincide.
                     // A square scan has none and is shown as it is.
-                    zoom = if (coverHeroUrl != null) {
-                        dev.lelonio.square.ui.components.TALL_ART_ZOOM
-                    } else {
-                        1f
-                    },
+                    zoom = 1f,
                     modifier = Modifier.fillMaxSize(),
                 )
                 // And the light still moves, in the cover's own colours: it is
@@ -939,9 +854,7 @@ fun PlayerScreen(
                     // reading blue at the foot of the screen for exactly that
                     // reason. So this is now the stand-in for a screen with no
                     // artwork behind it, and nothing else.
-                    if (coverHeroUrl == null && coverSquareUrl == null &&
-                        state.artworkUrl == null
-                    ) {
+                    if (state.artworkUrl == null) {
                         CoverAura(colors = auraColors, playing = state.isPlaying)
                     }
                 }
@@ -1209,16 +1122,6 @@ fun PlayerScreen(
                             positionMs = positionMs,
                             onPlayQueueItem = onPlayQueueItem,
                             onSeek = onSeek,
-                            speed = state.speed,
-                            pitch = state.pitch,
-                            reverb = reverb,
-                            onSpeed = onSpeed,
-                            onPitch = onPitch,
-                            onReverb = onReverb,
-                            presets = presets,
-                            onApplyPreset = onApplyPreset,
-                            onSavePreset = onSavePreset,
-                            onDeletePreset = onDeletePreset,
                             backdrop = lowerBackdrop,
                             modifier = Modifier.retreat(chrome),
                             showCover = !sideways,
@@ -1310,35 +1213,6 @@ fun PlayerScreen(
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            // Says so in words, over whatever the slot is
-                            // showing.
-                            //
-                            // The lit microphone says it to whoever is looking
-                            // at the control; this says it to whoever comes
-                            // back to a song that sounds wrong and does not
-                            // remember why. It rides above the cover rather
-                            // than beside the title, where the transport
-                            // already has all the room it needs.
-                            val karaokeAmount by dev.lelonio.square.playback.AudioEffects.karaoke
-                                .collectAsStateWithLifecycle()
-                            // Not over the lyrics, where the karaoke's own
-                            // control is on screen and the source's credit
-                            // takes this same line: the two were drawn on top
-                            // of each other (#79).
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = karaokeAmount > 0f && !sdkPlayback && panel != PlayerPanel.LYRICS,
-                                enter = fadeIn(tween(220)),
-                                exit = fadeOut(tween(180)),
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .then(androidx.compose.ui.Modifier)
-
-                            ) {
-                                KaraokeBadge(karaokeAmount, upperBackdrop) {
-                                    panel = PlayerPanel.LYRICS
-                                    karaokeExpand++
-                                }
-                            }
 
                             // No sleeve on this screen any more.
                             //
@@ -1489,7 +1363,6 @@ fun PlayerScreen(
                                     isPlaying = state.isPlaying,
                                     onSeek = onSeek,
                                     backdrop = panelBackdrop,
-                                    expandSignal = karaokeExpand,
                                     alone = lyricsAlone,
                                 )
 
@@ -1508,19 +1381,7 @@ fun PlayerScreen(
                                     Modifier.fillMaxSize(),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    EffectsPanel(
-                                        speed = state.speed,
-                                        pitch = state.pitch,
-                                        reverb = reverb,
-                                        onSpeed = onSpeed,
-                                        onPitch = onPitch,
-                                        onReverb = onReverb,
-                                        presets = presets,
-                                        onApplyPreset = onApplyPreset,
-                                        onSavePreset = onSavePreset,
-                                        onDeletePreset = onDeletePreset,
-                                        backdrop = panelBackdrop,
-                                    )
+                                    EffectsPanel(backdrop = panelBackdrop)
                                 }
 
                                 Stage.QUEUE -> Box(Modifier.fillMaxSize()) {
@@ -1625,39 +1486,6 @@ fun PlayerScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                        // The speed, one tap a step, beside the video, and
-                        // only on an episode: a talk is what people speed up.
-                        // A song keeps the fine slider in the effects panel.
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = !panelOpen && !sideways &&
-                                state.mediaId?.startsWith("spotify:episode:") == true,
-                            enter = fadeIn(tween(260)) + scaleIn(tween(260), initialScale = 0.9f),
-                            exit = fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.92f),
-                        ) {
-                            GlassSurface(
-                                backdrop = upperBackdrop,
-                                surfaceColor = LocalPlayerFilm.current,
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier.pressable(onClick = { onSpeed(nextSpeed(state.speed)) }),
-                            ) {
-                                Row(
-                                    Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        PhosphorIcons.Regular.Gauge,
-                                        contentDescription = null,
-                                        modifier = Modifier
-                                            .padding(end = 8.dp)
-                                            .size(18.dp),
-                                    )
-                                    Text(
-                                        speedLabel(state.speed),
-                                        style = MaterialTheme.typography.labelLarge,
-                                    )
-                                }
-                            }
-                        }
                         androidx.compose.animation.AnimatedVisibility(
                             visible = videoFileId != null && !panelOpen && !sideways,
                             enter = fadeIn(tween(260)) + scaleIn(tween(260), initialScale = 0.9f),
@@ -2800,50 +2628,6 @@ internal fun Controls(
  * bar has. A capsule with equal sides is a circle, so no separate shape is
  * needed.
  */
-/**
- * A word for the setting that is quietly changing the record.
- *
- * Small, unclickable and out of the way: it is a note to self, not a control.
- * The control is the microphone at the other end of the panel.
- */
-@Composable
-private fun KaraokeBadge(amount: Float, backdrop: Backdrop, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .padding(top = 4.dp)
-            .clip(dev.lelonio.square.ui.glass.shapes.ContinuousCapsule())
-            // A way to the thing it is talking about: the lyrics, with the
-            // control open. A label about a setting that cannot be reached from
-            // where it is read is half a message.
-            .pressable(onClick, pressedScale = 0.94f)
-            // The app's material, not a grey plate: it sits among glass and a
-            // painted rectangle is the one thing that reads as pasted on.
-            .liquidGlass(
-                config = LocalGlassEffectConfig.current,
-                shape = dev.lelonio.square.ui.glass.shapes.ContinuousCapsule(),
-                ownBackdrop = backdrop,
-                highlightAlpha = BarHighlightAlpha,
-            )
-            .padding(horizontal = 12.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            PhosphorIcons.Fill.MicrophoneStage,
-            contentDescription = null,
-            // White, like the control it refers to: an accent pulled from the
-            // cover lands anywhere, including on the cover itself.
-            tint = GlassInk,
-            modifier = Modifier.size(13.dp),
-        )
-        Text(
-            stringResource(R.string.karaoke_on, (amount * 100).toInt()),
-            style = MaterialTheme.typography.labelMedium,
-            color = GlassInk,
-            modifier = Modifier.padding(start = 6.dp),
-        )
-    }
-}
-
 @Composable
 private fun RoundGlassButton(
     backdrop: Backdrop,
@@ -3007,8 +2791,6 @@ private fun LyricsStage(
     isPlaying: Boolean,
     onSeek: (Long) -> Unit,
     backdrop: Backdrop,
-    /** Bumped when somebody arrives here asking for the karaoke control. */
-    expandSignal: Int,
     /**
      * Read alone, with the rest of the player folded away: every line sharp,
      * so the ones around the sung line can be read as well. The blur is a
@@ -3039,13 +2821,7 @@ private fun LyricsStage(
         androidx.compose.runtime.mutableStateOf(false)
     }
 
-    // The language the app itself is read in, which is the one to translate
-    // into — not the phone's, when the two have been made to differ on purpose.
-    val target = remember(context) {
-        (context.applicationContext as dev.lelonio.square.SquareApplication)
-            .language
-            .language()
-    }
+    val target = "en"
 
     // What the translator answered for this song, once it has been asked.
     // Kept per song, so turning the toggle off and on again costs nothing.
@@ -3204,18 +2980,14 @@ private fun LyricsStage(
                     .padding(
                         end = 6.dp,
                         bottom = when {
-                            lyrics == null -> 56.dp
-                            canRomanize -> 156.dp
-                            else -> 106.dp
+                            lyrics == null -> 6.dp
+                            canRomanize -> 106.dp
+                            else -> 56.dp
                         },
                     ),
             )
         }
 
-        // Beside the words rather than under them: a band across the panel took
-        // the room the lyrics need, for a control touched once a song.
-        val karaoke by dev.lelonio.square.playback.AudioEffects.karaoke
-            .collectAsStateWithLifecycle()
         // Offered on every song with words. Where the document carries no
         // translation of its own the lines are put through a translator, so
         // there is always something behind the switch.
@@ -3226,11 +2998,8 @@ private fun LyricsStage(
                 onChange = { translated = it },
                 backdrop = backdrop,
                 modifier = Modifier
-                    // Above the karaoke dial, in the same column: the two are
-                    // the panel's controls, and a second one loose on the other
-                    // side would read as belonging to something else.
                     .align(Alignment.BottomEnd)
-                    .padding(end = 6.dp, bottom = 56.dp),
+                    .padding(end = 6.dp, bottom = 6.dp),
             )
         }
 
@@ -3248,25 +3017,9 @@ private fun LyricsStage(
                 description = stringResource(R.string.pronunciation),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 6.dp, bottom = 106.dp),
+                    .padding(end = 6.dp, bottom = 56.dp),
             )
         }
-
-        // Not over the official SDK, whose audio never passes through the effect.
-        val sdkPlayback by dev.lelonio.square.playback.websdk.WebSdkRecovery.inUse
-            .collectAsStateWithLifecycle()
-        if (!sdkPlayback && !optionsOpen) KaraokeDial(
-            amount = karaoke,
-            onChange = dev.lelonio.square.playback.AudioEffects::setKaraoke,
-            backdrop = backdrop,
-            expandSignal = expandSignal,
-            modifier = Modifier
-                // Low on the right, just above the transport — where Apple puts
-                // it, and out of the way of the line being sung, which sits in
-                // the middle of the panel.
-                .align(Alignment.BottomEnd)
-                .padding(end = 6.dp, bottom = 6.dp),
-        )
     }
 }
 
@@ -3431,19 +3184,6 @@ private fun CardButton(
     }
 }
 
-/** The speeds the button steps through, in the order a listener reaches for them. */
-private val SPEED_STEPS = listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 0.75f)
 
-/** The step after [speed]; a speed set on the slider goes back to normal. */
-private fun nextSpeed(speed: Float): Float {
-    val at = SPEED_STEPS.indexOfFirst { kotlin.math.abs(it - speed) < 0.01f }
-    return if (at < 0) 1f else SPEED_STEPS[(at + 1) % SPEED_STEPS.size]
-}
-
-/** "1,5×", in the reader's own decimal mark. */
-private fun speedLabel(speed: Float): String {
-    val format = java.text.DecimalFormat("0.##")
-    return format.format(speed.toDouble()) + "×"
-}
 
 

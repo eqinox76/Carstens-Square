@@ -37,11 +37,6 @@ class LibrespotPlayer(
     looper: Looper,
     private val queue: PlayQueue,
     /**
-     * Applies tempo and pitch to the output. Passed in rather than reached for
-     * because the audio device belongs to the service, not to this adapter.
-     */
-    private val onSpeedAndPitch: (speed: Float, pitch: Float) -> Unit,
-    /**
      * Fades the output down, runs the load, and lets it come back up.
      *
      * Track changes go through here so a skip dissolves instead of cutting.
@@ -71,14 +66,6 @@ class LibrespotPlayer(
      * AudioOutput.setPlaybackActive.
      */
     private val onPlaybackActive: (Boolean) -> Unit,
-    /**
-     * Holds the reverb down while the music is ducked.
-     *
-     * Separate from the volume below because it has to be: the room is an
-     * effect on the output mix, and its send is fed before the level this
-     * player sets. See AudioOutput.duckReverb.
-     */
-    private val onDuckReverb: (Float) -> Unit,
 ) : SimpleBasePlayer(looper), NativeEvents {
 
     // The service and backend share the output registered with the native sink.
@@ -519,33 +506,6 @@ class LibrespotPlayer(
         cachedPlaylist ?: queue.items
             .mapIndexed { index, track -> toMediaItemData(queue.idAt(index) ?: -1L, track) }
             .also { cachedPlaylist = it }
-
-    /**
-     * Puts a saved tempo and pitch back without routing through the output
-     * again — the service has already applied them there.
-     */
-    fun restorePlaybackParameters(speed: Float, pitch: Float) {
-        playbackParameters = androidx.media3.common.PlaybackParameters(speed, pitch)
-        invalidateState()
-    }
-
-    /**
-     * Tempo and pitch changes.
-     *
-     * Note the engine keeps reporting position in *decoded* time, so at a speed
-     * other than 1.0 the reported position and the wall clock drift apart. Left
-     * as it is deliberately: the alternative is scaling every position the engine
-     * sends, which would put the seek bar and the engine's own idea of the track
-     * out of step and break seeking.
-     */
-    override fun handleSetPlaybackParameters(
-        playbackParameters: androidx.media3.common.PlaybackParameters,
-    ): ListenableFuture<*> {
-        this.playbackParameters = playbackParameters
-        onSpeedAndPitch(playbackParameters.speed, playbackParameters.pitch)
-        AudioEffects.rememberSpeedAndPitch(playbackParameters.speed, playbackParameters.pitch)
-        return Futures.immediateVoidFuture()
-    }
 
     /**
      * A command to the engine, whose failure is not the app's death.
@@ -1120,7 +1080,6 @@ class LibrespotPlayer(
      * verbatim and restored rather than recomputed.
      */
     private fun applyDuck(ducked: Boolean) {
-        onDuckReverb(if (ducked) DUCK_FACTOR.toFloat() else 1f)
         engine(if (ducked) "duck" else "unduck") {
             if (ducked && volumeBeforeDuck == null) {
                 val current = NativeBridge.volume

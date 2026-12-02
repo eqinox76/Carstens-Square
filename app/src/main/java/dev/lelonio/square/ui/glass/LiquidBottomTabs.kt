@@ -434,40 +434,17 @@ fun LiquidBottomTabs(
                             vibrancy()
                             blur(8f.dp.toPx() * (1f - dampedDragAnimation.pressProgress.coerceIn(0f, 1f)))
                         }
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                            // LOCAL CHANGE: liquid_glass_widgets' indicator
-                            // glass, coming in with the press.
-                            liquidGlassIndicator(dampedDragAnimation.pressProgress)
-                        } else {
-                            slotLens()
-                        }
+                        liquidGlassIndicator(dampedDragAnimation.pressProgress)
                     },
-                    highlight = {
-                        val progress = dampedDragAnimation.pressProgress
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) return@drawBackdrop null
-                        Highlight.Default.copy(alpha = progress)
-                    },
+                    highlight = { null },
                     shadow = {
                         val progress = dampedDragAnimation.pressProgress
                         Shadow(alpha = progress)
                     },
-                    innerShadow = {
-                        val progress = dampedDragAnimation.pressProgress
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) return@drawBackdrop null
-                        InnerShadow(
-                            radius = 8f.dp * progress,
-                            alpha = progress
-                        )
-                    },
+                    innerShadow = { null },
                     onDrawSurface = {
                         val progress = dampedDragAnimation.pressProgress
-                        // Upstream's resting pill fades over the first 0.15
-                        // of the press, as its glass comes in.
-                        val resting = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                            dev.lelonio.square.ui.glass.morph.indicatorRestingAlpha(progress)
-                        } else {
-                            1f - progress
-                        }
+                        val resting = dev.lelonio.square.ui.glass.morph.indicatorRestingAlpha(progress)
                         // Upstream's resting pill is the tint alone.
                         if (surfaceBackdrop == null) drawRect(containerColor, alpha = resting)
                         drawRect(

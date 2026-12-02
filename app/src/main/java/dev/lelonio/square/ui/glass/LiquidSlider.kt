@@ -280,46 +280,16 @@ fun LiquidSlider(
                     shape = { ContinuousCapsule() },
                     effects = {
                         val progress = dampedDragAnimation.pressProgress
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                            // LOCAL CHANGE: liquid_glass_widgets' indicator
-                            // glass, coming in with the press; see
-                            // liquidGlassIndicator.
-                            liquidGlassIndicator(progress)
-                        } else {
-                        blur(8f.dp.toPx() * (1f - progress))
-                        lens(
-                            10f.dp.toPx() * progress,
-                            14f.dp.toPx() * progress,
-                            // LOCAL CHANGE: follows the colour-splitting
-                            // switch, as every other pane does (#147).
-                            chromaticAberration = dispersion
-                        )
-                        }
+                        liquidGlassIndicator(progress)
                     },
-                    highlight = {
-                        val progress = dampedDragAnimation.pressProgress
-                        // Upstream's glass lights its own edge.
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) return@drawBackdrop null
-                        Highlight.Ambient.copy(
-                            width = Highlight.Ambient.width / 1.5f,
-                            blurRadius = Highlight.Ambient.blurRadius / 1.5f,
-                            alpha = progress
-                        )
-                    },
+                    highlight = { null },
                     shadow = {
                         Shadow(
                             radius = 4f.dp,
                             color = Color.Black.copy(alpha = 0.05f)
                         )
                     },
-                    innerShadow = {
-                        val progress = dampedDragAnimation.pressProgress
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) return@drawBackdrop null
-                        InnerShadow(
-                            radius = 4f.dp * progress,
-                            alpha = progress
-                        )
-                    },
+                    innerShadow = { null },
                     layerBlock = {
                         scaleX = dampedDragAnimation.scaleX
                         scaleY = dampedDragAnimation.scaleY
@@ -329,13 +299,7 @@ fun LiquidSlider(
                     },
                     onDrawSurface = {
                         val progress = dampedDragAnimation.pressProgress
-                        // Upstream's resting thumb fades over the first 0.15
-                        // of the press, as its glass comes in.
-                        val resting = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                            dev.lelonio.square.ui.glass.morph.indicatorRestingAlpha(progress)
-                        } else {
-                            1f - progress
-                        }
+                        val resting = dev.lelonio.square.ui.glass.morph.indicatorRestingAlpha(progress)
                         drawRect(Color.White.copy(alpha = resting))
                     }
                 )

@@ -137,8 +137,9 @@ open class SquareWidget : AppWidgetProvider() {
             drawing?.cancel()
             drawing = scope.launch {
                 val now = stored(app)
-                val backend = (app as SquareApplication).preferences.backend.value
-                val playlists = app.widgetPlaylists.recent(backend).take(PLAYLIST_SLOTS)
+                val playlists = (app as SquareApplication).widgetPlaylists
+                    .recent(dev.lelonio.square.backend.BackendId.SPOTIFY)
+                    .take(PLAYLIST_SLOTS)
                 val density = app.resources.displayMetrics.density
                 val cover = now?.artworkUri?.let { load(app, it, 512) }
                 val covers = playlists.map { entry -> entry.artworkUrl?.let { load(app, it, 192) } }

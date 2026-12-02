@@ -619,11 +619,7 @@ class DownloadStore(context: Context) {
      * the video for YouTube Music. See YouTubeDownloads.
      */
     private fun hasAudio(trackUri: String, record: FileRecord): Boolean =
-        if (trackUri.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.TRACK_PREFIX)) {
-            File(File(root, YOUTUBE_DIR), "${record.trackId}.${record.format}").exists()
-        } else {
-            audioFile(record.trackId).exists()
-        }
+        audioFile(record.trackId).exists()
 
     private fun publish(index: Index) {
         _index.value = index
@@ -670,8 +666,6 @@ class DownloadStore(context: Context) {
 
         const val DIR_NAME = "downloads"
 
-        /** Where YouTube Music's kept songs live inside it; see YouTubeDownloads. */
-        const val YOUTUBE_DIR = "youtube"
         private const val INDEX_NAME = "index.json"
 
         /** The owner every single track downloaded on its own belongs to. */

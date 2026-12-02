@@ -39,15 +39,6 @@ class MainActivity : ComponentActivity() {
     private var controller by mutableStateOf<MediaController?>(null)
 
     /**
-     * Below Android 13 nothing applies the chosen language for us, so every
-     * resource this activity reads has to come from a context that carries it.
-     */
-    override fun attachBaseContext(base: android.content.Context) {
-        val store = (base.applicationContext as dev.lelonio.square.SquareApplication).language
-        super.attachBaseContext(store.wrap(base))
-    }
-
-    /**
      * Bumped when something asks for the player to be open — the notification,
      * for now.
      *
@@ -129,21 +120,12 @@ class MainActivity : ComponentActivity() {
      */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        // Either kind of video: YouTube's, and the music video Spotify has for
-        // a track. Leaving the app while watching one means the same thing in
-        // both cases.
-        val watching = dev.lelonio.square.backend.youtube.YouTubeVideoMode.enabled.value ||
-            dev.lelonio.square.backend.spotify.SpotifyVideoMode.enabled.value
-        if (!watching) return
+        if (!dev.lelonio.square.backend.spotify.SpotifyVideoMode.enabled.value) return
         runCatching { enterPictureInPictureMode(pipParams()) }
     }
 
     /**
      * The floating window, and the one button in it.
-     *
-     * The button is the thing YouTube puts there: keep the sound, drop the
-     * picture. Pausing to close a video is the wrong end of what the listener
-     * asked for — they left the app, so the music is what they are keeping.
      */
     private fun pipParams(): android.app.PictureInPictureParams {
         val size = controller?.videoSize
@@ -208,19 +190,8 @@ class MainActivity : ComponentActivity() {
             val at = controller?.currentPosition ?: 0L
             if (dev.lelonio.square.backend.spotify.SpotifyVideoMode.enabled.value) {
                 dev.lelonio.square.backend.spotify.SpotifyVideoMode.listen(at)
-            } else {
-                controller?.let(dev.lelonio.square.backend.youtube.YouTubeVideoMode::toggle)
             }
-            // Said before finishing, and this matters: the flag is the app's,
-            // not the window's, and finishing from inside a floating window
-            // does not always report the window closing. Left set, the next
-            // time the app was opened it drew the floating window's layout —
-            // a black rectangle with a video surface and nothing else.
-            dev.lelonio.square.backend.youtube.YouTubeVideoMode.setPictureInPicture(false)
-
-            // Closing the window rather than going back to a full screen the
-            // listener has already left. The music is in the service, and it
-            // carries on.
+            dev.lelonio.square.backend.spotify.SpotifyVideoMode.setPictureInPicture(false)
             finish()
         }
     }
@@ -234,7 +205,7 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPictureInPicture = isInPictureInPictureMode
-        dev.lelonio.square.backend.youtube.YouTubeVideoMode.setPictureInPicture(
+        dev.lelonio.square.backend.spotify.SpotifyVideoMode.setPictureInPicture(
             isInPictureInPictureMode,
         )
     }

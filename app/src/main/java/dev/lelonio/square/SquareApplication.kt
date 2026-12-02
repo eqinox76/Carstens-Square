@@ -5,16 +5,13 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
-import com.metrolist.innertube.YouTube
 import dev.lelonio.square.auth.TokenStore
 import dev.lelonio.square.auth.WebApiAccount
 import dev.lelonio.square.data.ContextCacheStore
-import dev.lelonio.square.data.LanguageStore
 import dev.lelonio.square.data.PlaylistOrderStore
 import dev.lelonio.square.data.PreferencesStore
 import kotlinx.coroutines.launch
 import dev.lelonio.square.data.RecentStore
-import dev.lelonio.square.playback.EffectPresetStore
 import dev.lelonio.square.data.ApiFactory
 import dev.lelonio.square.data.SpotifyApi
 import okhttp3.ConnectionPool
@@ -57,26 +54,12 @@ class SquareApplication : Application(), ImageLoaderFactory {
             )
         }
         // Temporary, dev builds only; see WidevineProbe.
-        // YouTube's language and country, before anything asks it for a page.
-        language.applyToYouTube()
         dev.lelonio.square.diagnostics.WidevineProbe.register(this)
-        // The vendored InnerTube module logs through Timber, and with nothing
-        // planted every one of those lines went nowhere — which is why a
-        // YouTube page that came back in an unexpected shape could only be
-        // guessed at. Debug builds only: a release build has no business
-        // writing what the account is doing to the system log.
-        if (BuildConfig.DEBUG || BuildConfig.VERBOSE_LOG) {
-            timber.log.Timber.plant(timber.log.Timber.DebugTree())
-        }
-
-        // Persistent HTTP cache for InnerTube requests in Android cache directory
-        YouTube.cacheDir = cacheDir
 
         // Before anything can read or write them. The service used to do this on
         // creation, which is late: the player screen and the media session both
         // exist by then and either can announce a default that would be saved
         // over what the listener had set.
-        dev.lelonio.square.playback.AudioEffects.load(this)
         dev.lelonio.square.playback.Equalizer.load(this)
 
         // Where the extras live, and which tracks are worth keeping them for.
@@ -86,11 +69,6 @@ class SquareApplication : Application(), ImageLoaderFactory {
             downloads.isDownloaded(it)
         }
 
-        // The other catalogue's answers, kept between runs. Without a store to
-        // write to it still works and simply asks again every time — which is
-        // the difference between a page that opens on the right picture and one
-        // that opens on Spotify's and changes it a second later.
-        dev.lelonio.square.data.AppleCatalog.attach(this)
         dev.lelonio.square.data.LocalFileBindings.attach(this)
         dev.lelonio.square.data.PlaylistCovers.attach(this)
         dev.lelonio.square.backend.lyrics.LyricsLibrary.attach(
@@ -107,9 +85,7 @@ class SquareApplication : Application(), ImageLoaderFactory {
         val offlineScope = kotlinx.coroutines.CoroutineScope(
             kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default,
         )
-        dev.lelonio.square.playback.SessionKeeper.attach(offlineScope) {
-            preferences.backend.value == dev.lelonio.square.backend.BackendId.SPOTIFY && spotifySignedIn
-        }
+        dev.lelonio.square.playback.SessionKeeper.attach(offlineScope) { spotifySignedIn }
         dev.lelonio.square.playback.NetworkWatch(this, offlineScope).start()
         offlineScope.launch {
             dev.lelonio.square.playback.OfflineMode.active.collect { offline ->
@@ -129,15 +105,7 @@ class SquareApplication : Application(), ImageLoaderFactory {
             )
         }
 
-        // Whether Spotify goes through the official SDK depends on the source
-        // too: on YouTube Music the engine's features are all there.
-        kotlinx.coroutines.CoroutineScope(
-            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default,
-        ).launch {
-            preferences.backend.collect {
-                dev.lelonio.square.playback.websdk.WebSdkRecovery.refresh(this@SquareApplication)
-            }
-        }
+        dev.lelonio.square.playback.websdk.WebSdkRecovery.refresh(this)
 
         // Spotify's DJ, offered or not; see SpotifyDj.enabled.
         kotlinx.coroutines.CoroutineScope(
@@ -239,11 +207,6 @@ class SquareApplication : Application(), ImageLoaderFactory {
         dev.lelonio.square.data.SpotifyLibrary(gateway) { api }
     }
 
-    /** Which stretcher works out speed and pitch. */
-    val effectQuality: dev.lelonio.square.data.EffectQualityStore by lazy {
-        dev.lelonio.square.data.EffectQualityStore(this)
-    }
-
     /** What the glass is made of, and how much of it the phone has to pay for. */
     val glass: dev.lelonio.square.data.GlassStore by lazy {
         dev.lelonio.square.data.GlassStore(this)
@@ -253,9 +216,6 @@ class SquareApplication : Application(), ImageLoaderFactory {
     val crossfade: dev.lelonio.square.data.CrossfadeStore by lazy {
         dev.lelonio.square.data.CrossfadeStore(this)
     }
-
-    /** What language the app is read in, and what the engine asks Spotify for. */
-    val language: LanguageStore by lazy { LanguageStore(this) }
 
     /** Track lists already resolved, so reopening a playlist is not a reload. */
     val contextCache: ContextCacheStore by lazy { ContextCacheStore(this) }
@@ -280,15 +240,11 @@ class SquareApplication : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader {
-        val am = getSystemService(android.app.ActivityManager::class.java)
-        val isLowRam = am?.isLowRamDevice ?: false
-        val memoryCachePercent = if (isLowRam) 0.12 else 0.20
-
         return ImageLoader.Builder(this)
             .okHttpClient { sharedHttpClient }
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(memoryCachePercent)
+                    .maxSizePercent(0.20)
                     .build()
             }
             .diskCache {
@@ -297,7 +253,6 @@ class SquareApplication : Application(), ImageLoaderFactory {
                     .maxSizePercent(0.02)
                     .build()
             }
-            .allowRgb565(isLowRam)
             .allowHardware(true)
             .respectCacheHeaders(false)
             .build()
@@ -324,9 +279,6 @@ class SquareApplication : Application(), ImageLoaderFactory {
         )
     }
 
-    /** The user's saved speed / pitch / reverb combinations. */
-    val effectPresets: EffectPresetStore by lazy { EffectPresetStore(this) }
-
     /** How far into each podcast episode the listener got; see EpisodeProgress. */
     val episodeProgress: dev.lelonio.square.data.EpisodeProgress by lazy {
         dev.lelonio.square.data.EpisodeProgress(this)
@@ -343,29 +295,7 @@ class SquareApplication : Application(), ImageLoaderFactory {
         dev.lelonio.square.backend.SpotifyBackend(this)
     }
 
-    /** The Google session YouTube Music reads a personal library with. */
-    val youtubeAccount: dev.lelonio.square.backend.youtube.YouTubeAccount by lazy {
-        dev.lelonio.square.backend.youtube.YouTubeAccount(this)
-    }
-
-    /** YouTube Music; see [dev.lelonio.square.backend.youtube.YouTubeBackend]. */
-    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    val youtubeBackend: dev.lelonio.square.backend.youtube.YouTubeBackend by lazy {
-        // Songs already found for the videos in lists; see SongCounterparts.
-        dev.lelonio.square.backend.youtube.SongCounterparts.init(filesDir)
-        dev.lelonio.square.backend.youtube.YouTubeBackend(youtubeAccount)
-    }
-
-    /**
-     * Whichever of the two the user picked.
-     *
-     * Read afresh each time rather than held: the setting can change while the
-     * app is running, and a cached backend would keep answering as the old one.
-     */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     val activeBackend: dev.lelonio.square.backend.MusicBackend
-        get() = when (preferences.backend.value) {
-            dev.lelonio.square.backend.BackendId.SPOTIFY -> spotifyBackend
-            dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC -> youtubeBackend
-        }
+        get() = spotifyBackend
 }

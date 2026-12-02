@@ -151,8 +151,7 @@ fun LyricsView(
     onSeek: (Long) -> Unit,
 ) {
     val listState = remember(lyrics) { LazyListState() }
-    val playbackSpeed by dev.lelonio.square.playback.AudioEffects.speed.collectAsStateWithLifecycle()
-    val position by rememberSmoothPosition(positionMs, isPlaying, lyrics, playbackSpeed)
+    val position by rememberSmoothPosition(positionMs, isPlaying, lyrics, 1f)
 
     val activeLine = remember(lyrics, position) {
         if (!lyrics.synced) -1
@@ -342,14 +341,12 @@ private fun LyricLineItem(
                 clip = false
                 compositingStrategy = CompositingStrategy.ModulateAlpha
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    renderEffect = if (animatedBlur > 0.4f) {
-                        RenderEffect
-                            .createBlurEffect(animatedBlur, animatedBlur, Shader.TileMode.DECAL)
-                            .asComposeRenderEffect()
-                    } else {
-                        null
-                    }
+                renderEffect = if (animatedBlur > 0.4f) {
+                    RenderEffect
+                        .createBlurEffect(animatedBlur, animatedBlur, Shader.TileMode.DECAL)
+                        .asComposeRenderEffect()
+                } else {
+                    null
                 }
             }
             .zIndex(if (isActive) 100f else 1f),

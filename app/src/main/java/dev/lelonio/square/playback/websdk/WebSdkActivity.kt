@@ -59,9 +59,6 @@ class WebSdkActivity : ComponentActivity() {
         }
         override fun onServiceDisconnected(name: ComponentName) { service = null }
     }
-    override fun attachBaseContext(base: Context) {
-        super.attachBaseContext((base.applicationContext as SquareApplication).language.wrap(base))
-    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Transparent bars, as MainActivity has them; SquareTheme sets the icons.

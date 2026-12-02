@@ -1,7 +1,5 @@
 package dev.lelonio.square.download
 
-import dev.lelonio.square.backend.youtube.YouTubeBackend
-
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -215,7 +213,6 @@ class DownloadQueue(
                     continue
                 }
 
-                youTubeOffline = false
                 val batch = pending.take(PARALLEL)
                 val currentUri = batch.firstOrNull()
                 publish(waiting = null, currentTrackUri = currentUri)
@@ -228,9 +225,7 @@ class DownloadQueue(
                 // Without this the pump would find them pending again
                 // immediately and spin at full speed against whatever said no.
                 if (outcomes.all { it == Outcome.NOT_NOW }) {
-                    // What is being waited for, said as it is: a YouTube song
-                    // held back is waiting for the network, not for Spotify.
-                    publish(waiting = if (youTubeOffline) Waiting.NETWORK else Waiting.ENGINE)
+                    publish(waiting = Waiting.ENGINE)
                     if (throttled) {
                         delay(coolOff)
                         coolOff = (coolOff * 2).coerceAtMost(MAX_COOL_OFF_MS)
@@ -330,17 +325,11 @@ class DownloadQueue(
                 chunk.map { uri ->
                     async {
                         coversTried += uri
-                        // A YouTube Music song has no engine record to ask; its
-                        // cover is the one the store kept with the song.
-                        val cover = if (YouTubeBackend.isSong(uri)) {
-                            store.trackOf(uri)?.artworkUrl ?: return@async
-                        } else {
-                            runCatching { NativeBridge.downloadState(uri) }
-                                .getOrNull()
-                                ?.let { runCatching { JSONObject(it).optString("coverUrl") }.getOrNull() }
-                                ?.takeIf { it.isNotBlank() }
-                                ?: return@async
-                        }
+                        val cover = runCatching { NativeBridge.downloadState(uri) }
+                            .getOrNull()
+                            ?.let { runCatching { JSONObject(it).optString("coverUrl") }.getOrNull() }
+                            ?.takeIf { it.isNotBlank() }
+                            ?: return@async
                         DownloadExtras.keep(cover, "art")
                     }
                 }.awaitAll()
@@ -350,24 +339,6 @@ class DownloadQueue(
         return true
     }
 
-    /**
-     * Fetches the words, cover and Canvas of songs that were downloaded without
-     * them.
-     *
-     * Extras are normally taken as each track lands, which covers everything
-     * downloaded from now on and nothing downloaded before — including every
-     * track fetched by a build of this app that had no extras yet. Offline that
-     * shows up as the one thing a listener notices immediately: a song playing
-     * fine with a blank cover in the notification.
-     *
-     * Runs only once the queue has nothing left to fetch, so the music always
-     * comes first, and a few at a time so a large library does not turn into a
-     * burst of requests. A track is tried once per run whatever the outcome:
-     * some songs simply have no Canvas and no lyrics, and asking about them
-     * again on every turn of the loop would be a loop.
-     *
-     * @return true when it did something, so the caller comes back for more.
-     */
     private suspend fun backfillExtras(): Boolean {
         val missing = store.files.value.keys.asSequence()
             .filterNot(extrasTried::contains)
@@ -378,12 +349,6 @@ class DownloadQueue(
 
         for (uri in missing) {
             extrasTried += uri
-            if (YouTubeBackend.isSong(uri)) {
-                store.trackOf(uri)?.artworkUrl?.let { runCatching { DownloadExtras.keep(it, "art") } }
-                keepYouTubeLyrics(uri)
-                delay(TRACK_GAP_MS)
-                continue
-            }
             // No sidecar is not a reason to skip: it carries the cover url the
             // engine recorded, and everything else here — the words, the tall
             // picture — is asked for by name from the index instead.
@@ -396,11 +361,6 @@ class DownloadQueue(
 
     /**
      * Whether any downloaded song is still short of something.
-     *
-     * Asked from outside, because the queue only runs while there is audio to
-     * fetch: a library that is fully downloaded never starts it, and the songs
-     * fetched by a build that kept none of this would have waited for the next
-     * playlist to be added. Reads the disk, so it belongs off the main thread.
      */
     fun anythingMissing(): Boolean = store.files.value.keys.any(::needsExtras)
 
@@ -410,40 +370,13 @@ class DownloadQueue(
         return DownloadExtras.fileOf(cover, "art") == null
     }
 
-    /**
-     * Whether anything a downloaded song is meant to carry is still missing.
-     *
-     * A download is the sleeve, the tall picture, the words and the Canvas as
-     * much as it is the audio: offline those are the difference between the app
-     * the listener uses and a list of file names. Each is checked on its own —
-     * a song can perfectly well have its cover and no lyrics — and each is
-     * checked as "has it been asked about", not "is there one": most of the
-     * catalogue has no Canvas and no words, and a check for the answer itself
-     * would ask about those songs for ever. See DownloadExtras.note.
-     */
     private fun needsExtras(trackUri: String): Boolean =
-        needsCover(trackUri) ||
-            // The rest is Spotify's: its words, its tall pictures and its
-            // Canvas are looked up by a Spotify track, and a YouTube Music song
-            // would be asked about them on every run and never have them.
-            if (YouTubeBackend.isSong(trackUri)) {
-                !DownloadExtras.asked("lyrics", trackUri)
-            } else {
-                needsSpotifyExtras(trackUri)
-            }
+        needsCover(trackUri) || needsSpotifyExtras(trackUri)
 
     private fun needsSpotifyExtras(trackUri: String): Boolean =
         !DownloadExtras.asked("lyrics", trackUri) ||
             !DownloadExtras.asked("canvas", trackUri) ||
-            needsArt(trackUri) ||
             needsClip(trackUri)
-
-    /** The tall picture: never asked for, or asked for and never fetched. */
-    private fun needsArt(trackUri: String): Boolean {
-        val kept = DownloadExtras.art(trackUri) ?: return true
-        return listOfNotNull(kept.first, kept.second)
-            .any { DownloadExtras.fileOf(it, "art") == null }
-    }
 
     /** The Canvas answer is here, but the video it names is not. */
     private fun needsClip(trackUri: String): Boolean {
@@ -457,9 +390,6 @@ class DownloadQueue(
     private enum class Outcome { DONE, FAILED, NOT_NOW }
 
     private suspend fun attempt(trackUri: String): Outcome {
-        // A YouTube song or video is fetched here, never by the Spotify engine:
-        // a video sent there waited on "Waiting for Spotify" for good (#159).
-        if (YouTubeBackend.isSong(trackUri)) return attemptYouTube(trackUri)
         val kbps = settings.quality.value.kbps
         val outcome = runCatching {
             withContext(Dispatchers.IO) { NativeBridge.downloadTrack(trackUri, kbps) }
@@ -505,68 +435,6 @@ class DownloadQueue(
     }
 
     /**
-     * The same for a YouTube Music song, which is a file of its own rather than
-     * the engine's; see YouTubeDownloads. Its cover is kept with it, since it
-     * is the one extra this source has.
-     */
-    private suspend fun attemptYouTube(trackUri: String): Outcome {
-        val outcome = runCatching {
-            YouTubeDownloads.download(appContext, trackUri) { store.onProgress(trackUri, it) }
-        }
-        outcome.onSuccess { record ->
-            store.onCompleted(trackUri, record)
-            store.trackOf(trackUri)?.artworkUrl?.let { runCatching { DownloadExtras.keep(it, "art") } }
-            scope.launch { extrasSemaphore.withPermit { keepYouTubeLyrics(trackUri) } }
-            return Outcome.DONE
-        }
-
-        val error = outcome.exceptionOrNull()
-        store.clearProgress(trackUri)
-        return when {
-            // The queue itself stopping, which is not this song's doing.
-            error is kotlinx.coroutines.CancellationException && !kotlin.coroutines.coroutineContext.isActive ->
-                throw error
-            // Taken off the list while it was coming.
-            error is kotlinx.coroutines.CancellationException -> Outcome.FAILED
-            // The network, which is worth another go once it is back.
-            error is java.io.IOException && !online() -> {
-                youTubeOffline = true
-                Outcome.NOT_NOW
-            }
-            // With the network up, a song YouTube will not hand over — an
-            // address that answers 403, a read that times out — is this
-            // song's failure, and goes through the store's backoff like any
-            // other. Waiting for it as for the network kept it at the head
-            // of a one-at-a-time queue forever: two or three songs arrived
-            // and the rest sat on "Cancel download" (#129).
-            else -> {
-                store.onFailed(trackUri, error?.message.orEmpty().ifEmpty { "download failed" })
-                Outcome.FAILED
-            }
-        }
-    }
-
-    /**
-     * Whether there is a network that says it reaches the internet.
-     *
-     * Not whether the system has validated it: behind a VPN or a private DNS
-     * that check can fail on a network that works, and a YouTube song waited
-     * for it for ever (#159, #162). An error on a network that is there goes
-     * through the store's backoff instead, and is tried again.
-     */
-    private fun online(): Boolean {
-        val manager = connectivity ?: return false
-        val capabilities = manager.activeNetwork
-            ?.let(manager::getNetworkCapabilities)
-            ?: return false
-        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
-
-    /** Set when a YouTube song was held back for the network, not the engine. */
-    @Volatile
-    private var youTubeOffline = false
-
-    /**
      * Everything a downloaded song carries besides the song: the sleeve, the
      * tall picture, the words and the Canvas.
      */
@@ -580,40 +448,6 @@ class DownloadQueue(
         }
         keepRemainingExtras(trackUri)
     }
-
-    /**
-     * The words of a YouTube Music song, kept with its download.
-     *
-     * Its cover was the only extra kept, and the words only when the song had
-     * been played online with them on screen: a song downloaded and then
-     * played offline had none, and "request again" did not ask either. Asked
-     * from the same lyrics sources the player uses; a song with none is noted,
-     * so it is not asked about on every run, and a failure to ask is not.
-     */
-    private suspend fun keepYouTubeLyrics(trackUri: String) {
-        if (DownloadExtras.asked("lyrics", trackUri)) return
-        val track = store.trackOf(trackUri) ?: return
-        val query = dev.lelonio.square.backend.lyrics.LyricsQuery(
-            trackUri,
-            track.name.orEmpty(),
-            track.artist.orEmpty(),
-            track.durationMs ?: 0L,
-        )
-        runCatching { dev.lelonio.square.backend.lyrics.LyricsLibrary.lyrics(query) }
-            .onSuccess { found ->
-                if (found == null) {
-                    DownloadExtras.note("lyrics", trackUri)
-                } else {
-                    DownloadExtras.rememberLyrics(
-                        trackUri,
-                        lyricsJson.encodeToString(dev.lelonio.square.data.Lyrics.serializer(), found),
-                    )
-                }
-            }
-            .onFailure { android.util.Log.i("SquareDownloads", "lyrics for $trackUri: $it") }
-    }
-
-    private val lyricsJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
     private suspend fun keepRemainingExtras(trackUri: String) {
         runCatching {
@@ -650,47 +484,9 @@ class DownloadQueue(
                     DownloadExtras.keep(clip.url, if (clip.isVideo) "video" else "art")
                 }
             }
-
-            // And the tall picture, which is what the player and the record's
-            // own page are built around now. Spotify has no such thing, so this
-            // is the other catalogue's — asked for here rather than when the
-            // page opens, because offline is exactly when it cannot be asked.
-            if (needsArt(trackUri)) keepArt(trackUri, track)
         }.onFailure {
             android.util.Log.i("SquareDownloads", "extras for $trackUri: $it")
         }
-    }
-
-    /**
-     * The record's tall photograph and Apple's own scan of its sleeve.
-     *
-     * Matched on the record and its artist, and on the song itself when the
-     * record cannot be found — which is the same pair of lookups the player
-     * makes, so what lands here is what would have been shown online. Both
-     * urls are filed against the track even when only one arrives, and the
-     * answer is filed even when neither does: it is what stops the queue from
-     * asking about this song again on its next turn.
-     *
-     * The moving cover is deliberately not fetched. It is an HLS playlist of
-     * separate segments rather than a file, so there is nothing here that could
-     * keep it, and it is the one extra whose absence costs a still picture
-     * instead of a blank one.
-     */
-    private suspend fun keepArt(trackUri: String, track: dev.lelonio.square.data.CatalogTrack?) {
-        val artist = track?.artist.orEmpty()
-        if (artist.isBlank()) return
-
-        val named = track?.album.orEmpty()
-        val album = named.takeIf { it.isNotBlank() }
-            ?.let { dev.lelonio.square.data.AppleCatalog.album(it, artist) }
-        val cover = album?.coverUrl
-            ?: dev.lelonio.square.data.AppleCatalog.song(track?.name.orEmpty(), artist, named)
-
-        listOfNotNull(album?.heroUrl, cover).forEach {
-            DownloadExtras.keep(it, "art")
-            delay(COVER_GAP_MS)
-        }
-        DownloadExtras.rememberArt(trackUri, album?.heroUrl, cover)
     }
 
     /**

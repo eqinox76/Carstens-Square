@@ -7,10 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lelonio.square.SquareApplication
 import dev.lelonio.square.auth.SpotifyOAuth
-import dev.lelonio.square.backend.BackendAuthState
 import dev.lelonio.square.backend.BackendId
-import dev.lelonio.square.backend.HomeChip
-import dev.lelonio.square.backend.HomeRow
 import dev.lelonio.square.backend.SearchLabels
 import dev.lelonio.square.R
 import dev.lelonio.square.data.Catalog
@@ -34,8 +31,6 @@ import dev.lelonio.square.data.SearchResults
 import dev.lelonio.square.data.toCatalogTrack
 import dev.lelonio.square.data.toResults
 import dev.lelonio.square.nativecore.NativeBridge
-import dev.lelonio.square.playback.BuiltInPresets
-import dev.lelonio.square.playback.EffectPreset
 import dev.lelonio.square.playback.PlaybackService
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -186,32 +181,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
          * discography came back empty — the card is then simply absent rather
          * than a row of placeholders.
          */
-        /**
-         * The picture the page opens with, when there is an editorial one.
-         *
-         * Apple's catalogue keeps a full-height photograph for artists and for
-         * some records; where it exists the page is that photograph, and where
-         * it does not the page is the square cover — which is the difference
-         * between the two kinds of header the reference shows.
-         */
-        val heroUrl: String? = null,
-        /**
-         * The sleeve as Apple scanned it, where the page has one.
-         *
-         * Beside [artworkUrl] rather than replacing it: that one is the cover
-         * this app downloads, caches and colours pages from, and swapping the
-         * source under it would have every kept playlist fetch its cover again.
-         * This is only what the header draws.
-         */
-        val coverUrl: String? = null,
-        /** What Apple's editors wrote about the record; see AppleCatalog. */
         val notes: String? = null,
-        /** The page's tint as six hex digits, where the catalogue names one. */
-        val tintHex: String? = null,
-        /** The ink the catalogue picked for that tint; see AppleCatalog. */
-        val inkHex: String? = null,
-        /** The header picture's own proportions, width over height. */
-        val heroAspect: Float? = null,
         /**
          * Whose list it is: the account that made a playlist.
          *
@@ -221,20 +191,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val byline: String = "",
         /** Where an artist is from, or when the band was formed. */
         val origin: String? = null,
-        /** The cover as a moving picture, where the label made one. */
-        val motionUrl: String? = null,
-        /**
-         * The other catalogue has been asked and has not answered yet.
-         *
-         * The header holds its picture back while this is true. Spotify's cover
-         * is already in hand and could be drawn at once, but on a page that is
-         * about to have a different photograph that only means opening on the
-         * wrong one and swapping it out in front of the reader. The wait is
-         * capped; see dressPage.
-         */
-        val heroPending: Boolean = false,
-        /** The artist's name drawn in their own face; see AppleCatalog. */
-        val logoUrl: String? = null,
         val latest: ArtistRelease? = null,
         /**
          * Whether that record is already in the library.
@@ -261,7 +217,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
          * Only the phone's own music can be in this state; see openLocalFiles.
          */
         val needsPermission: Boolean = false,
-        /** YouTube's count of the channel's subscribers, as it words it. */
         val subscribers: String? = null,
         /** An artist page's rows in the source's own order; see ArtistShelf. */
         val shelves: List<dev.lelonio.square.data.ArtistShelf> = emptyList(),
@@ -284,16 +239,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var inFlight: Job? = null
     private var playlistJob: Job? = null
 
-    // Signed out is a Spotify state. The other source works without an account
-    // and has its library loading from the start, and reading only Spotify's
-    // login here put a Spotify sign-in button on the YouTube Music library until
-    // the first refresh replaced it, or for good when that refresh never came.
     private val _state = MutableStateFlow<UiState>(
-        when {
-            container.activeBackend.id != BackendId.SPOTIFY -> UiState.Loading
-            container.spotifySignedIn -> UiState.Connecting
-            else -> UiState.LoggedOut
-        },
+        if (container.spotifySignedIn) UiState.Connecting else UiState.LoggedOut,
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
@@ -365,7 +312,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var followedReleaseLoadedAt = 0L
 
     fun loadFollowedReleases(force: Boolean = false) {
-        if (container.activeBackend.id != BackendId.SPOTIFY || followedReleaseJob?.isActive == true) return
+        if (followedReleaseJob?.isActive == true) return
         if (!force && _followedReleases.value.loaded && System.currentTimeMillis() - followedReleaseLoadedAt < 15 * 60 * 1_000L) return
         // No Web API needed: the artists followed and their records both come
         // from the gateway, the Web API only where it will not answer.
@@ -506,159 +453,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _feed = MutableStateFlow(FeedState())
     val feed: StateFlow<FeedState> = _feed.asStateFlow()
     private var feedJob: Job? = null
-
-    /** YouTube Music's own home page, as it laid it out; see [MusicBackend.homeFeed]. */
-    data class YouTubeHomeState(
-        val rows: List<HomeRow> = emptyList(),
-        val chips: List<HomeChip> = emptyList(),
-        /** Which filter is on, by title; null is the home page itself. */
-        val chip: String? = null,
-        val loading: Boolean = false,
-        /** A page after the first, on its way. */
-        val loadingMore: Boolean = false,
-        val error: String? = null,
-        /** Where the next shelves are; null when the page has run out. */
-        val cursor: String? = null,
-    ) {
-        /** True while there are more shelves to ask for. */
-        val hasMore: Boolean get() = cursor != null
-    }
-
-    private val _youtubeHome = MutableStateFlow(YouTubeHomeState())
-    val youtubeHome: StateFlow<YouTubeHomeState> = _youtubeHome.asStateFlow()
-    private var youtubeHomeJob: Job? = null
-
-    /** One of the other two tabs when the source is not Spotify; see [MusicBackend.newRows]. */
-    data class SourceRowsState(
-        val rows: List<HomeRow> = emptyList(),
-        val loading: Boolean = false,
-    )
-
-    private val _sourceNew = MutableStateFlow(SourceRowsState())
-    val sourceNew: StateFlow<SourceRowsState> = _sourceNew.asStateFlow()
-    private val _sourceRadio = MutableStateFlow(SourceRowsState())
-    val sourceRadio: StateFlow<SourceRowsState> = _sourceRadio.asStateFlow()
-    private var sourceNewJob: Job? = null
-    private var sourceRadioJob: Job? = null
-
-    /**
-     * The New tab for a source that lays its own out. Read once a session: it
-     * is the same page for anyone in the country and moves once a week.
-     */
-    fun loadSourceNew() {
-        if (container.activeBackend.id == BackendId.SPOTIFY) return
-        if (sourceNewJob?.isActive == true || _sourceNew.value.rows.isNotEmpty()) return
-        _sourceNew.value = _sourceNew.value.copy(loading = true)
-        sourceNewJob = viewModelScope.launch {
-            val rows = runCatching { container.activeBackend.newRows() }.getOrDefault(emptyList())
-            _sourceNew.value = SourceRowsState(rows = rows, loading = false)
-        }
-    }
-
-    /** And the Radio tab; see [loadSourceNew]. */
-    fun loadSourceRadio() {
-        if (container.activeBackend.id == BackendId.SPOTIFY) return
-        if (sourceRadioJob?.isActive == true || _sourceRadio.value.rows.isNotEmpty()) return
-        _sourceRadio.value = _sourceRadio.value.copy(loading = true)
-        sourceRadioJob = viewModelScope.launch {
-            val rows = runCatching { container.activeBackend.radioRows() }.getOrDefault(emptyList())
-            _sourceRadio.value = SourceRowsState(rows = rows, loading = false)
-        }
-    }
-
-    /**
-     * Loads it, once per sign-in state.
-     *
-     * Re-read after signing in rather than cached for the session: the page is
-     * a different page once YouTube knows whose it is, and leaving the
-     * signed-out one up would make the login look like it did nothing.
-     */
-    fun loadYouTubeHome(force: Boolean = false) {
-        val backend = container.activeBackend
-        if (backend.id != BackendId.YOUTUBE_MUSIC) return
-        if (youtubeHomeJob?.isActive == true) return
-        if (!force && _youtubeHome.value.rows.isNotEmpty()) return
-
-        youtubeParams = null
-        _youtubeHome.value = _youtubeHome.value.copy(loading = true, error = null, chip = null)
-        youtubeHomeJob = viewModelScope.launch { readYouTubeHome(replace = true) }
-    }
-
-    /**
-     * The next shelves, asked for as the page runs out.
-     *
-     * The home page is served four or five shelves at a time and the list is
-     * what says when more are wanted, so this is called from the bottom of it
-     * rather than on a timer: what the listener never scrolls to is never
-     * fetched.
-     */
-    fun loadMoreYouTubeHome() {
-        val state = _youtubeHome.value
-        if (!state.hasMore || state.loading || state.loadingMore) return
-        if (youtubeHomeJob?.isActive == true) return
-
-        _youtubeHome.value = state.copy(loadingMore = true)
-        youtubeHomeJob = viewModelScope.launch { readYouTubeHome(replace = false) }
-    }
-
-    /**
-     * Picks one of the filters above the page, or clears it.
-     *
-     * The chips are the service's own views of the same home — "Relax",
-     * "Workout" — and each is a page in its own right, continuation and all,
-     * so choosing one starts over rather than filtering what is already here.
-     */
-    fun selectYouTubeChip(chip: HomeChip?) {
-        if (chip?.title == _youtubeHome.value.chip) return
-        youtubeHomeJob?.cancel()
-        youtubeParams = chip?.params
-        _youtubeHome.value = _youtubeHome.value.copy(
-            rows = emptyList(),
-            chip = chip?.title,
-            loading = true,
-            loadingMore = false,
-            error = null,
-        )
-        youtubeHomeJob = viewModelScope.launch { readYouTubeHome(replace = true) }
-    }
-
-    private var youtubeParams: String? = null
-
-    private suspend fun readYouTubeHome(replace: Boolean) {
-        val backend = container.activeBackend
-        val before = _youtubeHome.value
-        runCatching {
-            backend.homeFeed(
-                cursor = if (replace) null else before.cursor,
-                params = youtubeParams,
-            )
-        }
-            .onSuccess { feed ->
-                val rows = if (replace) feed.rows else before.rows + feed.rows
-                _youtubeHome.value = before.copy(
-                    rows = rows,
-                    // A continuation carries no chips, so the ones already on
-                    // screen stay where they are.
-                    chips = feed.chips.ifEmpty { before.chips },
-                    loading = false,
-                    loadingMore = false,
-                    error = null,
-                    cursor = feed.cursor,
-                )
-            }
-            .onFailure {
-                if (it is kotlinx.coroutines.CancellationException) throw it
-                android.util.Log.e(TAG, "youtube home failed: ${chain(it)}", it)
-                _youtubeHome.value = before.copy(
-                    loading = false,
-                    loadingMore = false,
-                    // A page that failed after the first leaves what is already
-                    // read on screen: the shelves above it are still good.
-                    error = if (before.rows.isEmpty()) describe(it) else null,
-                    cursor = if (replace) null else before.cursor,
-                )
-            }
-    }
 
     /**
      * Loads the feed, quietly.
@@ -879,18 +673,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var devicesJob: Job? = null
 
     init {
-        followKeptYouTube()
-        // A video in an open list, put right as its song is found; see
-        // YouTubeBackend.asSongs, which opens the list without waiting for all.
-        viewModelScope.launch {
-            container.youtubeBackend.conversions.collect { (videoUri, song) ->
-                val open = _playlist.value
-                if (open.tracks.none { it.uri == videoUri }) return@collect
-                _playlist.value = open.copy(
-                    tracks = open.tracks.map { if (it.uri == videoUri) song else it },
-                )
-            }
-        }
+        followKeptPlaylists()
         // Offline and back, without a restart in between.
         //
         // The library and the home page are each built once, from whichever
@@ -1454,27 +1237,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         /** What the track is playing from, when it is; see [AddToPlaylistState.containing]. */
         contextUri: String? = null,
     ) {
-        // The other source writes through its own account, to the lists it
-        // says can be written to; they are asked for as the sheet opens.
-        val backend = container.activeBackend
-        if (backend.id != BackendId.SPOTIFY) {
-            val writable = trackUri != null && backend.owns(trackUri) && backend.canEditPlaylists
-            _addToPlaylist.value = AddToPlaylistState(
-                open = asSheet,
-                trackUri = trackUri,
-                trackTitle = trackTitle,
-                error = if (writable) null else string(R.string.track_cannot_be_added),
-            )
-            if (writable) viewModelScope.launch {
-                val lists = runCatching { backend.writablePlaylists() }
-                    .onFailure { android.util.Log.w(TAG, "writable playlists unavailable: ${describe(it)}") }
-                    .getOrDefault(emptyList())
-                if (_addToPlaylist.value.trackUri == trackUri) {
-                    _addToPlaylist.value = _addToPlaylist.value.copy(playlists = lists)
-                }
-            }
-            return
-        }
+
         _addToPlaylist.value = AddToPlaylistState(
             open = asSheet,
             trackUri = trackUri,
@@ -1511,34 +1274,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * second tap undoing a first by surprise.
      */
     fun openAddAllToPlaylist(tracks: List<CatalogTrack>, title: String) {
-        val backend = container.activeBackend
         val uris = tracks.map { it.uri }.filter {
-            if (backend.id == BackendId.SPOTIFY) it.startsWith("spotify:track:") || it.startsWith("spotify:episode:")
-            else backend.owns(it)
+            it.startsWith("spotify:track:") || it.startsWith("spotify:episode:")
         }.distinct()
         _addToPlaylist.value = AddToPlaylistState(
             open = true,
             trackUri = uris.firstOrNull(),
             batch = uris,
             trackTitle = title,
-            playlists = if (backend.id == BackendId.SPOTIFY) {
-                spotifyTargets()
-            } else {
-                emptyList()
-            },
+            playlists = spotifyTargets(),
             error = when {
                 uris.isEmpty() -> string(R.string.track_cannot_be_added)
-                backend.id == BackendId.SPOTIFY && !container.spotifySignedIn ->
+                !container.spotifySignedIn ->
                     string(R.string.connect_app_in_settings)
-                backend.id != BackendId.SPOTIFY && !backend.canEditPlaylists ->
-                    string(R.string.track_cannot_be_added)
                 else -> null
             },
         )
-        if (backend.id != BackendId.SPOTIFY && uris.isNotEmpty()) viewModelScope.launch {
-            val lists = runCatching { backend.writablePlaylists() }.getOrDefault(emptyList())
-            if (_addToPlaylist.value.batch == uris) _addToPlaylist.value = _addToPlaylist.value.copy(playlists = lists)
-        }
     }
 
     /** [openAddAllToPlaylist]'s songs, into [playlist]. */
@@ -2201,23 +1952,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // giving up the registered application only gives up the fallback.
     }
 
-    /**
-     * Saved effect presets: the built-in ones followed by the user's own.
-     *
-     * Combined here rather than stored together so the built-ins can be changed
-     * or added to in a later version without migrating what the user saved.
-     */
-    val effectPresets: StateFlow<List<EffectPreset>> =
-        container.effectPresets.presets
-            .map { BuiltInPresets + it }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, BuiltInPresets)
-
-    fun saveEffectPreset(name: String, speed: Float, pitch: Float, reverb: Float) {
-        container.effectPresets.save(name, speed, pitch, reverb)
-    }
-
-    fun deleteEffectPreset(id: String) = container.effectPresets.delete(id)
-
     /** Locally recorded listening history; see [dev.lelonio.square.data.RecentStore]. */
     /**
      * Recently played, filtered to the source in use.
@@ -2248,10 +1982,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * is worth an error on the home page.
      */
     fun loadFriends() = viewModelScope.launch {
-        if (container.activeBackend.id != BackendId.SPOTIFY) {
-            _friends.value = emptyList()
-            return@launch
-        }
         if (!awaitEngine()) return@launch
         runCatching { dev.lelonio.square.data.FriendActivity.friends() }
             .onSuccess { _friends.value = it }
@@ -2374,28 +2104,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val listeningEvents = container.listeningStore.events
 
-    init {
-        // The month in music is the one of the source in use.
-        viewModelScope.launch {
-            container.preferences.backend.collect { backend ->
-                container.listeningStore.show(
-                    when (backend) {
-                        BackendId.SPOTIFY -> dev.lelonio.square.data.ListeningStore.Source.SPOTIFY
-                        BackendId.YOUTUBE_MUSIC -> dev.lelonio.square.data.ListeningStore.Source.YOUTUBE_MUSIC
-                    },
-                )
-            }
-        }
-    }
     private var listeningSync: kotlinx.coroutines.Job? = null
     private var lastListeningSync = 0L
 
     fun syncListeningHistory() {
         if (listeningSync?.isActive == true || System.currentTimeMillis() - lastListeningSync < 60_000) return
-        if (container.preferences.backend.value == dev.lelonio.square.backend.BackendId.YOUTUBE_MUSIC) {
-            syncYouTubeListening()
-            return
-        }
         listeningSync = viewModelScope.launch {
             runCatching {
                 val owner = accountId() ?: error("no account id")
@@ -2462,47 +2175,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return played.mapNotNull { (uri, at) -> tracks[uri]?.let { it to at } }
     }
 
-    /**
-     * Reads the account's YouTube Music history into the month in music.
-     *
-     * Only while the app is open, as Spotify's is: every few minutes, from the
-     * loop in SquareApp. Between two readings a song played again goes back to
-     * the top of the page, and that is what is counted; see YouTubeListening.
-     */
-    private fun syncYouTubeListening() {
-        val store = container.listeningStore
-        listeningSync = viewModelScope.launch {
-            runCatching {
-                val sections = container.youtubeBackend.listeningHistory() ?: return@runCatching
-                val now = System.currentTimeMillis()
-                val last = store.youtubeReading()
-                val plays = dev.lelonio.square.data.YouTubeListening.plays(
-                    sections = sections,
-                    previous = last?.first,
-                    previousAt = last?.second ?: now,
-                    now = now,
-                )
-                store.importRemote(plays, dev.lelonio.square.data.ListeningStore.YOUTUBE_OWNER)
-                // And which songs already have a heart: the account's liked
-                // list, so the heart in the notification starts right.
-                runCatching {
-                    val liked = container.youtubeBackend.tracksOf(
-                        dev.lelonio.square.backend.youtube.YouTubeBackend.LIKED_MUSIC_URI,
-                    )
-                    container.likedStore.replaceSource(
-                        dev.lelonio.square.backend.youtube.YouTubeBackend.TRACK_PREFIX,
-                        liked.map { it.uri },
-                    )
-                }.onFailure { android.util.Log.w(TAG, "youtube likes unavailable: ${describe(it)}") }
-                store.keepYoutubeReading(sections.flatMap { it.second }.map { it.uri }, now)
-                android.util.Log.i(TAG, "youtube history: ${sections.map { it.first }}, ${plays.size} plays filed")
-            }.onSuccess { lastListeningSync = System.currentTimeMillis() }
-                .onFailure { android.util.Log.w(TAG, "youtube history unavailable: ${describe(it)}") }
-        }
-    }
-
     val recent: StateFlow<List<CatalogTrack>> =
-        combine(container.recentStore.tracks, container.preferences.backend) { tracks, _ ->
+        container.recentStore.tracks.map { tracks ->
             // A nameless row is one that was recorded before the session had
             // finished describing the track; see the history effect in
             // SquareApp. (From HectorZL's #19.)
@@ -2514,15 +2188,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         container.recentStore.record(track)
     }
 
-    /**
-     * Songs found by searching and played, newest first.
-     *
-     * Filtered by the source in use, like [recent]: a Spotify track is not
-     * something the YouTube Music backend can play, and offering it would be
-     * offering a row that does nothing.
-     */
+    /** Songs found by searching and played, newest first. */
     val searchHistory: StateFlow<List<CatalogTrack>> =
-        combine(container.searchHistory.tracks, container.preferences.backend) { tracks, _ ->
+        container.searchHistory.tracks.map { tracks ->
             tracks.filter { container.activeBackend.owns(it.uri) }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -2534,7 +2202,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * that plays rather than opens.
      */
     val searchTrail: StateFlow<List<dev.lelonio.square.data.SearchHistoryEntry>> =
-        combine(container.searchHistory.entries, container.preferences.backend) { entries, _ ->
+        container.searchHistory.entries.map { entries ->
             entries.filter { container.activeBackend.owns(it.uri) }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -2559,8 +2227,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Asked for the open track; a repeat for the same one is free. */
     fun loadCredits(trackUri: String?) {
-        val youtube = trackUri?.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.TRACK_PREFIX) == true
-        if (trackUri == null || (!trackUri.startsWith("spotify:track:") && !youtube)) {
+        if (trackUri == null || !trackUri.startsWith("spotify:track:")) {
             creditsJob?.cancel()
             creditsFor = null
             _credits.value = null
@@ -2574,11 +2241,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _credits.value = null
         _creditsLoading.value = true
         creditsJob = viewModelScope.launch {
-            val found = if (youtube) {
-                dev.lelonio.square.backend.youtube.YouTubeCredits.of(trackUri)
-            } else {
-                dev.lelonio.square.backend.spotify.SpotifyCredits.of(trackUri)
-            }
+            val found = dev.lelonio.square.backend.spotify.SpotifyCredits.of(trackUri)
             if (creditsFor == trackUri) {
                 _credits.value = found
                 _creditsLoading.value = false
@@ -2612,25 +2275,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
-        // Everything on screen belongs to one source, so a change of source
-        // starts the app's data over rather than patching it: the library, the
-        // feed, the search results, the open detail page and the recent list all
-        // describe a catalogue that is no longer the one being used.
-        viewModelScope.launch {
-            container.preferences.backend.drop(1).collect { reload() }
-        }
-
-        if (container.activeBackend.id != BackendId.SPOTIFY) {
-            // No engine to authenticate, so nothing to send the service.
-            //
-            // Once this object is whole, not from inside its construction.
-            // The view model's scope runs on the main thread straight away, so
-            // a load that did not have to wait for anything (nobody signed in,
-            // a library already at hand) went on into the saved albums and the
-            // followed artists, whose fields are declared further down this
-            // class and were still null: the app closed as it opened.
-            viewModelScope.launch(Dispatchers.Main) { refresh() }
-        } else if (container.spotifySignedIn) {
+        if (container.spotifySignedIn) {
             PlaybackService.connect(app)
             refresh()
         }
@@ -2660,7 +2305,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Retries login if not signed in yet, or refreshes the library if signed in. */
     fun retryFailed() {
-        if (!container.spotifySignedIn && container.activeBackend.id == BackendId.SPOTIFY) {
+        if (!container.spotifySignedIn) {
             logIn()
         } else {
             refresh()
@@ -2692,44 +2337,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         librarySnapshotFile().delete()
         _playlist.value = PlaylistState()
         _feed.value = FeedState()
-        // Signed out of Spotify while playing from somewhere else leaves that
-        // source exactly as usable as it was: its library is read again rather
-        // than replaced with a screen asking to sign in to Spotify.
-        if (container.activeBackend.id != BackendId.SPOTIFY) {
-            refresh()
-            return
-        }
         _state.value = UiState.LoggedOut
-    }
-
-    /** Starts over on the newly chosen source; see the note in `init`. */
-    private fun reload() {
-        resetFollowedReleases()
-        inFlight?.cancel()
-        feedJob?.cancel()
-        searchJob?.cancel()
-        contextCache.clear()
-        _playlist.value = PlaylistState()
-        _feed.value = FeedState()
-        _search.value = SearchState()
-        _youtubeHome.value = YouTubeHomeState()
-        sourceNewJob?.cancel()
-        sourceRadioJob?.cancel()
-        _sourceNew.value = SourceRowsState()
-        _sourceRadio.value = SourceRowsState()
-        _state.value = UiState.Loading
-        if (container.activeBackend.id == BackendId.SPOTIFY && container.spotifySignedIn) {
-            PlaybackService.connect(getApplication())
-        }
-        refresh()
-        if (container.activeBackend.id == BackendId.SPOTIFY) {
-            // The home page's own sections, which nothing else asks for again:
-            // the screen is already composed, so its one-shot load will not run
-            // a second time.
-            loadFeed()
-        } else {
-            loadYouTubeHome(force = true)
-        }
     }
 
     /**
@@ -2776,60 +2384,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun launchRefresh() = viewModelScope.launch {
-        val backend = container.activeBackend
-        if (backend.id != BackendId.SPOTIFY) {
-            // Offline, the downloads are the library here as they are for
-            // Spotify. Asked for its playlists, this backend can only fail, and
-            // the page was left with the two shelves of the phone's own music
-            // and none of the playlists downloaded for exactly this (issue #88).
-            //
-            // With nothing downloaded too: the page is then the phone's own
-            // music, and nothing else. It went on to ask the service, which
-            // with signal and no data never answers, so the button that says
-            // "switch to offline mode" put the same spinner back.
-            if (dev.lelonio.square.playback.OfflineMode.active.value) {
-                val known = (backend.authState.value as? BackendAuthState.LoggedIn)?.displayName
-                _state.value = offlineLibrary()
-                    ?.let { it.copy(displayName = known.orEmpty().ifEmpty { it.displayName }) }
-                    ?: UiState.Ready(displayName = known.orEmpty(), playlists = withLocalFiles(emptyList()))
-                return@launch
-            }
-            // No access point to wait for and no Premium account to check: this
-            // backend is usable at once, and signing in only adds the library.
-            _state.value = UiState.Loading
-            // Before the library is asked for: a session that has come loose
-            // reads as an empty library otherwise, with nothing on screen to
-            // say the account is the thing that needs attention.
-            //
-            // Both bounded, as Spotify's are: with signal and no data neither
-            // answers, and the page waited on them for as long as it was open.
-            runCatching { withTimeout(LIBRARY_TIMEOUT_MS) { backend.refreshAuth() } }
-            val name = (backend.authState.value as? BackendAuthState.LoggedIn)?.displayName
-            runCatching { withTimeout(LIBRARY_TIMEOUT_MS) { backend.playlists() } }
-                .onSuccess { playlists ->
-                    _state.value = UiState.Ready(
-                        displayName = name.orEmpty(),
-                        playlists = withLocalFiles(playlists),
-                    )
-                }
-                .onFailure {
-                    android.util.Log.w(TAG, "youtube library unavailable: ${describe(it)}")
-                    // Not a failure worth a whole error screen: the library is
-                    // the one part that needs an account, and everything else
-                    // on this backend works without one. What was downloaded is
-                    // still listed, since that much needs no connection.
-                    _state.value = offlineLibrary()
-                        ?.let { it.copy(displayName = name.orEmpty().ifEmpty { it.displayName }) }
-                        ?: UiState.Ready(displayName = name.orEmpty(), playlists = withLocalFiles(emptyList()))
-                }
-            // The other two shelves of the same library. They read the active
-            // backend and empty themselves for one that keeps neither, which is
-            // also what clears Spotify's off the screen when the source changes.
-            loadSavedAlbums()
-            loadFollowedArtists()
-            loadSavedShows()
-            return@launch
-        }
 
         if (!container.spotifySignedIn) {
             _state.value = UiState.LoggedOut
@@ -3168,11 +2722,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * playing something the listener did not choose.
      */
     suspend fun radioFor(trackUri: String): List<CatalogTrack> {
-        if (isYouTubeSong(trackUri)) {
-            return runCatching { container.youtubeBackend.radio(trackUri) }
-                .onFailure { android.util.Log.w(TAG, "no radio for $trackUri: ${describe(it)}") }
-                .getOrDefault(emptyList())
-        }
         val id = trackUri.substringAfterLast(':')
         val station = "spotify:station:track:$id"
         return runCatching { Catalog.tracks(Catalog.contextTrackUris(station)) }
@@ -3180,25 +2729,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .getOrDefault(emptyList())
     }
 
-    /** The address of the station [radioFor] builds from [trackUri]: Spotify's, or YouTube's. */
+    /** The address of the station [radioFor] builds from [trackUri]. */
     fun stationFor(trackUri: String): String =
-        if (isYouTubeSong(trackUri)) {
-            dev.lelonio.square.backend.youtube.YouTubeBackend.stationUri(trackUri)
-        } else {
-            "spotify:station:track:" + trackUri.substringAfterLast(':')
-        }
+        "spotify:station:track:" + trackUri.substringAfterLast(':')
 
-    /** Whether a song has a radio at all: Spotify's tracks and YouTube's songs and videos. */
+    /** Whether a song has a radio at all. */
     fun hasRadio(trackUri: String): Boolean =
-        trackUri.startsWith("spotify:track:") || isYouTubeSong(trackUri)
-
-    /** A YouTube Music show, which opens as a list whose id starts "MPSP". */
-    private fun isYouTubePodcast(uri: String) =
-        uri.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.PLAYLIST_PREFIX + "MPSP")
-
-    private fun isYouTubeSong(uri: String) =
-        uri.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.TRACK_PREFIX) ||
-            uri.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.VIDEO_PREFIX)
+        trackUri.startsWith("spotify:track:")
 
     /** How the detail screen sorts its tracks; remembered between visits. */
     val trackOrders get() = container.preferences.trackOrders
@@ -3243,11 +2780,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * sent.
      */
     fun openLink(uri: String) = viewModelScope.launch {
-        // A Spotify link is a Spotify page. Arriving on the other backend, it
-        // would resolve against a catalogue that has never heard of it.
-        if (container.activeBackend.id != BackendId.SPOTIFY) {
-            container.preferences.setBackend(BackendId.SPOTIFY)
-        }
         // No name and no picture: the page asks for both itself, and shows the
         // list without waiting for either.
         openContext(uri, "")
@@ -3279,27 +2811,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 description = state.description.ifEmpty { current.description },
                 saved = state.saved ?: current.saved,
                 mine = state.mine ?: current.mine,
-                // Everything the other catalogue answered, kept across the
-                // republishes the page makes while it loads. It arrives once, on
-                // its own schedule, and the batch of tracks that lands after it
-                // used to take the photograph and the bio back off the page.
-                heroUrl = state.heroUrl ?: current.heroUrl,
-                coverUrl = state.coverUrl ?: current.coverUrl,
-                logoUrl = state.logoUrl ?: current.logoUrl,
                 notes = state.notes ?: current.notes,
                 byline = state.byline.ifEmpty { current.byline },
                 origin = state.origin ?: current.origin,
-                tintHex = state.tintHex ?: current.tintHex,
-                inkHex = state.inkHex ?: current.inkHex,
-                heroAspect = state.heroAspect ?: current.heroAspect,
-                motionUrl = state.motionUrl ?: current.motionUrl,
                 // The row under the songs, for the same reason: the list is
                 // read from a copy of the page taken before the row arrived.
                 relatedPlaylists = state.relatedPlaylists.ifEmpty { current.relatedPlaylists },
-                // Owned by the lookup alone: every other publish carries the
-                // flag's default and would clear the wait a batch of tracks
-                // early, which is the swap this exists to prevent.
-                heroPending = current.heroPending,
                 // The mix, read once like the photograph: a batch of tracks
                 // landing after it took the tempo and key back off the rows.
                 // What is on screen wins, being the newest — switched on or
@@ -3387,11 +2904,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * than showing a state nobody checked.
      */
     private suspend fun savedState(uri: String): Boolean? {
-        // A YouTube Music podcast: kept when it is among the saved ones.
-        if (isYouTubePodcast(uri)) {
-            if (_savedShows.value.isEmpty()) _savedShows.value = runCatching { readSavedShows() }.getOrDefault(emptyList())
-            return _savedShows.value.any { it.uri == uri }
-        }
         if (!uri.startsWith("spotify:album:") && !uri.startsWith("spotify:playlist:")) return null
         // A playlist is in the library when it is in the rootlist, which is
         // where the plus puts it. The gateway's own check does not look there
@@ -3452,12 +2964,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 dev.lelonio.square.data.SpotifyPodcasts.isShow(uri) ->
                     check(container.gateway.setInLibrary(listOf(uri), keep = !was)) { "the gateway refused" }
 
-                isYouTubePodcast(uri) ->
-                    com.metrolist.innertube.YouTube.savePodcast(
-                        uri.removePrefix(dev.lelonio.square.backend.youtube.YouTubeBackend.PLAYLIST_PREFIX),
-                        save = !was,
-                    ).getOrThrow()
-
                 // A playlist goes into the rootlist, as Spotify's own clients
                 // put one there: the gateway refuses playlists, and the Web
                 // API's follow answers only to an application of one's own.
@@ -3483,7 +2989,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .onSuccess {
                 // The library is what this button is about, so it is the library
                 // that has to show the answer.
-                if (kindOf(uri) == DetailKind.SHOW || isYouTubePodcast(uri)) loadSavedShows() else refresh()
+                if (kindOf(uri) == DetailKind.SHOW) loadSavedShows() else refresh()
             }
             .onFailure {
                 android.util.Log.e(TAG, "keeping failed: ${chain(it)}", it)
@@ -3815,13 +3321,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val homeShelvesSettled = MutableStateFlow(false)
 
-    /** Spotify's shelves are on their way: online, on Spotify, not yet answered. */
+    /** Spotify's shelves are on their way: online, not yet answered. */
     val homeShelvesLoading: StateFlow<Boolean> = combine(
         homeShelvesSettled,
         dev.lelonio.square.playback.OfflineMode.active,
-        container.preferences.backend,
-    ) { settled, offline, backend ->
-        !settled && !offline && backend == BackendId.SPOTIFY && container.spotifySignedIn
+    ) { settled, offline ->
+        !settled && !offline && container.spotifySignedIn
     }.stateIn(viewModelScope, SharingStarted.Eagerly, container.spotifySignedIn)
 
     private suspend fun loadHomeShelvesTries() {
@@ -4071,7 +3576,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     container.downloads.removeLiked(trackUri)
                     container.downloads.pruneOrphans().forEach {
-                        runCatching { dev.lelonio.square.download.YouTubeDownloads.forget(getApplication(), it) }
                         dev.lelonio.square.download.DownloadExtras.forget(it)
                     }
                 }
@@ -4259,9 +3763,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // of the playlist would work — the engine clears the mark
                 // before each download — but it would also be several hundred
                 // JNI calls to stop the one or two that are running.
-                val inFlight = container.downloads.progress.value.keys.toList()
                 container.downloads.removeOwner(uri)
-                inFlight.forEach { runCatching { dev.lelonio.square.download.YouTubeDownloads.stop(it) } }
                 sweepOrphans()
             } else {
                 // The page's own cover, kept like the songs are. It is one
@@ -4327,18 +3829,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * something in it changed. Liked Songs has no version to ask for, and is
      * read in full.
      */
-    private fun followKeptYouTube() = viewModelScope.launch {
+    private fun followKeptPlaylists() = viewModelScope.launch {
         delay(KEPT_SYNC_DELAY_MS)
         container.downloads.ensureLoaded()
         if (dev.lelonio.square.playback.OfflineMode.active.value) return@launch
-        val youtube = container.youtubeBackend
         val kept = container.downloads.owners.value.keys
-        kept.filter { it.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.PLAYLIST_PREFIX) }
-            .forEach { uri ->
-                runCatching { youtube.tracksOf(uri) }
-                    .onSuccess { followKept(uri, it) }
-                    .onFailure { android.util.Log.w(TAG, "kept $uri not read: ${describe(it)}") }
-            }
         val spotify = kept.filter { it.startsWith("spotify:playlist:") || it.endsWith(":collection") }
         if (spotify.isEmpty() || !container.spotifySignedIn || !awaitEngine()) return@launch
         spotify.forEach { uri ->
@@ -4362,7 +3857,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val singles = container.downloads.owners.value[DownloadStore.SINGLES].orEmpty()
             if (track.uri in singles) {
                 container.downloads.removeSingle(track.uri)
-                runCatching { dev.lelonio.square.download.YouTubeDownloads.stop(track.uri) }
                 sweepOrphans()
             } else {
                 container.downloads.addSingle(track)
@@ -4386,7 +3880,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun sweepOrphans() {
         container.downloads.pruneOrphans().forEach {
-            runCatching { dev.lelonio.square.download.YouTubeDownloads.forget(getApplication(), it) }
             dev.lelonio.square.download.DownloadExtras.forget(it)
         }
         // And whatever is left in the extras that no surviving track can
@@ -4402,9 +3895,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearDownloads() {
         viewModelScope.launch {
-            container.downloads.progress.value.keys.forEach {
-                runCatching { dev.lelonio.square.download.YouTubeDownloads.stop(it) }
-            }
             container.downloads.clearAll()
         }
     }
@@ -4775,7 +4265,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // playlist can: one that was never mixed plays with the automatic
             // transitions alone. On by default only where Spotify has it mixed.
             if (playlist.uri.startsWith("spotify:playlist:") &&
-                container.activeBackend.id == BackendId.SPOTIFY &&
                 !dev.lelonio.square.playback.OfflineMode.active.value
             ) launch {
                 if (!awaitEngine()) return@launch
@@ -4824,21 +4313,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
 
-            // Apple's own pictures for the page. Deliberately last and
-            // deliberately quiet: it is a different catalogue reached over a
-            // different network, everything on screen is already correct
-            // without it, and an artist it has never heard of simply keeps the
-            // header it has.
-            if (kind == DetailKind.ARTIST || kind == DetailKind.ALBUM) {
-                if (!dev.lelonio.square.playback.OfflineMode.active.value) {
-                    base = base.copy(heroPending = true)
-                    if (isActive && _playlist.value.uri == playlist.uri) {
-                        _playlist.value = _playlist.value.copy(heroPending = true)
-                    }
-                }
-                launch { dressPage(playlist.uri, playlist.name, kind) }
-            }
-
             if (base.artworkUrl == null) launch {
                 val art = artworkFor(playlist.uri, kind) ?: return@launch
                 base = base.copy(artworkUrl = art)
@@ -4858,71 +4332,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val cached = entry?.tracks.orEmpty()
 
             try {
-                if (!playlist.uri.startsWith("spotify:")) {
-                    // Whether the account follows this artist, for the button
-                    // on their page. After the tracks, which read the same
-                    // page and leave the answer behind for this to pick up.
-                    if (kind == DetailKind.ARTIST) launch {
-                        val following = container.activeBackend.isFollowing(playlist.uri)
-                            ?: return@launch
-                        base = base.copy(following = following)
-                        if (isActive && _playlist.value.uri == playlist.uri) {
-                            _playlist.value = _playlist.value.copy(following = following)
-                        }
-                    }
-                    // Another backend's context. Resolved in one call rather
-                    // than page by page: the Spotify paths below are built
-                    // around the Web API's paging and the access point's
-                    // per-track lookups, neither of which exists here.
-                    val youtube = container.activeBackend as? dev.lelonio.square.backend.youtube.YouTubeBackend
-                    val artistPage = if (kind == DetailKind.ARTIST && youtube != null) {
-                        youtube.artistPage(playlist.uri)
-                    } else {
-                        null
-                    }
-                    if (artistPage != null) {
-                        if (isActive && _playlist.value.uri == playlist.uri) {
-                            publishPlaylist(
-                                base.copy(
-                                    name = base.name.ifEmpty { artistPage.name },
-                                    artworkUrl = artistPage.artworkUrl ?: base.artworkUrl,
-                                    tracks = artistPage.topSongs,
-                                    notes = base.notes ?: artistPage.description,
-                                    subscribers = artistPage.subscribers,
-                                    monthlyListeners = artistPage.monthlyListeners,
-                                    shelves = artistPage.shelves,
-                                    topSongsMoreUri = artistPage.topSongsMoreUri,
-                                    following = _playlist.value.following,
-                                    loading = false,
-                                ),
-                            )
-                        }
-                        return@launch
-                    }
-                    // A YouTube Music list is kept like a Spotify one: read in
-                    // full only when its first page says it has changed. Long
-                    // lists are a page a hundred songs, asked one after another.
-                    val youtubeLists = container.activeBackend as? dev.lelonio.square.backend.youtube.YouTubeBackend
-                    val tracks = if (youtubeLists != null) {
-                        val (stamp, fresh) = youtubeLists.tracksIfChanged(
-                            playlist.uri,
-                            entry?.snapshotId.takeIf { cached.isNotEmpty() },
-                        )
-                        val now = System.currentTimeMillis()
-                        if (stamp != null) {
-                            val kept = fresh ?: cached
-                            contextCache[playlist.uri] = ContextCacheStore.Entry(tracks = kept, snapshotId = stamp, savedAt = now, uri = playlist.uri)
-                            container.contextCache.write(playlist.uri, kept, stamp)
-                        }
-                        fresh ?: cached
-                    } else {
-                        container.activeBackend.tracksOf(playlist.uri)
-                    }
-                    followKept(playlist.uri, tracks)
-                    if (isActive && _playlist.value.uri == playlist.uri) {
-                        publishPlaylist(base.copy(tracks = tracks, loading = false))
-                    }
-                } else if (kind == DetailKind.ARTIST) {
+                if (kind == DetailKind.ARTIST) {
                     val page = loadArtist(playlist.uri, base.name.ifEmpty { playlist.name })
                     if (!isActive || _playlist.value.uri != playlist.uri) return@launch
                     artistPageCache[playlist.uri] = page
@@ -5349,23 +4759,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun removeFromPlaylist(track: CatalogTrack) {
         val uri = _playlist.value.uri ?: return
-        // The other source removes through its own account; the same
-        // optimistic row going and coming back if it refuses.
-        if (!uri.startsWith("spotify:") && container.activeBackend.owns(uri)) {
-            val before = _playlist.value.tracks
-            _playlist.value = _playlist.value.copy(tracks = before.filterNot { it.uri == track.uri })
-            invalidateContext(uri)
-            viewModelScope.launch {
-                runCatching { container.activeBackend.removeFromPlaylist(uri, track.uri) }
-                    .onFailure {
-                        android.util.Log.e(TAG, "remove from playlist failed: ${chain(it)}", it)
-                        if (_playlist.value.uri == uri) {
-                            _playlist.value = _playlist.value.copy(tracks = before)
-                        }
-                    }
-            }
-            return
-        }
         if (!uri.startsWith("spotify:playlist:")) return
         _takenOut.value = _takenOut.value + "$uri|${track.uri}"
 
@@ -5403,25 +4796,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val canEditPlaylists: Boolean get() = container.activeBackend.canEditPlaylists
 
     /** Whether a track can be taken out of this particular list. */
-    fun canRemoveFrom(playlistUri: String?): Boolean {
-        val uri = playlistUri ?: return false
-        return if (uri.startsWith("spotify:")) {
-            container.activeBackend.id == BackendId.SPOTIFY
-        } else {
-            container.activeBackend.owns(uri) && container.activeBackend.canWriteTo(uri)
-        }
-    }
+    fun canRemoveFrom(playlistUri: String?): Boolean =
+        playlistUri?.startsWith("spotify:") == true
 
     /** Whether the active source's pages and songs can be kept on the phone. */
     fun canKeep(uri: String?): Boolean {
         val it = uri ?: return false
-        val backend = container.activeBackend
-        return backend.owns(it) && when (backend.id) {
-            // The official SDK streams and keeps nothing; see WebSdkRecovery.inUse.
-            BackendId.SPOTIFY -> it.startsWith("spotify:") && !LocalLibrary.isSpotifyLocal(it) &&
-                !dev.lelonio.square.playback.websdk.WebSdkRecovery.inUse.value
-            BackendId.YOUTUBE_MUSIC -> true
-        }
+        // The official SDK streams and keeps nothing; see WebSdkRecovery.inUse.
+        return container.activeBackend.owns(it) && it.startsWith("spotify:") &&
+            !LocalLibrary.isSpotifyLocal(it) &&
+            !dev.lelonio.square.playback.websdk.WebSdkRecovery.inUse.value
     }
 
     /**
@@ -6086,103 +5470,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * The artwork the record a track comes from carries, for the player.
-     *
-     * A song in Apple's catalogue has one square picture and nothing else; the
-     * tall one and the moving one belong to its album, which is where their own
-     * player takes them from too. Empty until a track is playing, and empty
-     * again for anything the catalogue does not have — the player then shows the
-     * square cover it already had.
-     */
-    private val _nowPlayingArt = MutableStateFlow<dev.lelonio.square.data.AppleCatalog.Album?>(null)
-    val nowPlayingArt: StateFlow<dev.lelonio.square.data.AppleCatalog.Album?> =
-        _nowPlayingArt.asStateFlow()
-
-    /**
-     * Whether the other catalogue is still being asked about this track.
-     *
-     * The player holds its picture back while this is true. Spotify's cover is
-     * already in hand and could be drawn at once, but on a track that is about
-     * to have a better copy of the same artwork that only means showing the
-     * soft one and swapping it in front of the listener. Capped, so a slow
-     * network costs a moment of plain colour rather than a player with no
-     * picture at all.
-     */
-    private val _nowPlayingArtPending = MutableStateFlow(false)
-    val nowPlayingArtPending: StateFlow<Boolean> = _nowPlayingArtPending.asStateFlow()
-
-    private var nowPlayingArtJob: Job? = null
-    private var prefetchArtJob: Job? = null
-
-    /**
-     * Looks up, and downloads, the artwork of the song that comes next.
-     *
-     * The wait a listener notices is not the picture arriving — thirty
-     * kilobytes on a wifi is nothing — it is everything before it: a search of
-     * the other catalogue, then a fetch, then a decode of a picture sixteen
-     * hundred across, all of it started at the moment the song changed. Done
-     * for the *next* song while the current one plays, all three are over
-     * before the change, and the answer is waiting in the caches the real
-     * lookup reads.
-     *
-     * Fails quietly and cancels freely: nothing on screen depends on it.
-     */
-    /**
-     * [prefetchArt] for a song queued on another device, whose record's name
-     * did not come with it.
-     */
-    fun prefetchRemoteArt(uri: String, title: String, artist: String) {
-        if (artist.isBlank() || dev.lelonio.square.playback.OfflineMode.active.value) return
-        viewModelScope.launch {
-            val record = withContext(Dispatchers.IO) {
-                runCatching { container.activeBackend.tracksOf(uri).firstOrNull()?.album }.getOrNull()
-            }.orEmpty()
-            prefetchArt(title, record, artist)
-        }
-    }
-
-    fun prefetchArt(title: String, album: String, artist: String) {
-        if (artist.isBlank() || dev.lelonio.square.playback.OfflineMode.active.value) return
-        prefetchArtJob?.cancel()
-        prefetchArtJob = viewModelScope.launch {
-            val found = dev.lelonio.square.data.AppleCatalog.album(album, artist)
-                .takeIf { album.isNotBlank() }
-            val cover = found?.coverUrl
-                ?: dev.lelonio.square.data.AppleCatalog.song(title, artist, album)
-            // The bytes and the decode as well as the answer: Coil keeps what it
-            // has already read, and this is the half that takes the longest.
-            val context = getApplication<SquareApplication>()
-            // At the size the player will ask for, not at the picture's own.
-            // Coil files what it has decoded under the size it decoded it at, so
-            // a copy read at sixteen hundred across is not the copy the screen
-            // wants and the decode happens again in front of the listener. The
-            // header fills the width at three by four.
-            val width = context.resources.displayMetrics.widthPixels
-            val height = width * DETAIL_TALL / DETAIL_WIDE
-            listOfNotNull(found?.heroUrl, cover).forEach { url ->
-                runCatching {
-                    context.imageLoader.enqueue(
-                        coil.request.ImageRequest.Builder(context)
-                            .data(url)
-                            .size(width, height)
-                            .scale(coil.size.Scale.FILL)
-                            .build(),
-                    )
-                }
-            }
-            // And the colour the page takes from it, which is a second read of
-            // the same file: without this the cover arrived out of memory in one
-            // frame and the page followed it a moment later. See
-            // warmArtworkColor.
-            (found?.heroUrl ?: cover)?.let { url ->
-                runCatching {
-                    dev.lelonio.square.ui.theme.warmArtworkColor(context, url)
-                }
-            }
-        }
-    }
-
-    /**
      * The record a track is on, asked for when nothing already knew it.
      *
      * The address travels with the queue where the source gave one, but a
@@ -6265,232 +5552,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return null
     }
 
-    /** Called when the track changes; cached and cheap on a repeat. */
-    fun loadNowPlayingArt(uri: String?, title: String, album: String, artist: String) {
-        nowPlayingArtJob?.cancel()
-        _nowPlayingArt.value = null
-        if (artist.isBlank()) {
-            _nowPlayingArtPending.value = false
-            return
-        }
-        _nowPlayingArtPending.value = true
-        val artStarted = android.os.SystemClock.elapsedRealtime()
-        nowPlayingArtJob = viewModelScope.launch {
-            launch {
-                delay(ART_WAIT_MS)
-                _nowPlayingArtPending.value = false
-            }
-
-            // What came down with the download, first and without asking
-            // anybody. A downloaded song keeps the tall picture beside its
-            // audio, which is the whole point of keeping it: offline there is
-            // nobody to ask, and online this is the same answer without the
-            // round trip.
-            //
-            // "Asked and there is nothing" counts as an answer here, and ends
-            // the wait just as an answer does. Otherwise every downloaded song
-            // the other catalogue does not have would hold its own cover back
-            // for the length of a lookup that was made days ago.
-            keptArt(uri)?.let {
-                _nowPlayingArt.value = it.album
-                _nowPlayingArtPending.value = false
-                return@launch
-            }
-
-            // The record's name is worth waiting a moment for.
-            //
-            // Metadata arrives in pieces: the id first, the title and artist
-            // next, the record's name sometimes after that. Asking with it
-            // missing does not fail — it falls through to searching for the
-            // song, which answers with whichever release the search puts first,
-            // and that is as often a compilation or a single as the record. Two
-            // different answers for one song, each filed under its own key, is
-            // why the cover could change between one opening of the app and the
-            // next.
-            //
-            // Nothing is polled: the caller re-runs this the moment the name
-            // lands, which cancels this job where it stands. The wait is only
-            // for the songs that never get one — a local file, a stream — and
-            // those go on to the search below as they did before.
-            // Asked for, where the catalogue can say. A queue put back after a
-            // restart can carry a song with no record's name, and waiting for
-            // one to arrive meant the moving cover came several seconds late, or
-            // not at all to whoever looked before it did.
-            //
-            // Asked more than once: right after a restart the session is still
-            // coming up, the first answer is a failure, and the record's name
-            // never arrived by any other way for the song that was put back.
-            var record = album
-            if (record.isBlank() && uri != null) {
-                for (wait in ALBUM_ASK_MS) {
-                    delay(wait)
-                    record = withContext(Dispatchers.IO) {
-                        runCatching { container.activeBackend.tracksOf(uri).firstOrNull()?.album }.getOrNull()
-                    }.orEmpty()
-                    if (record.isNotBlank()) break
-                }
-                android.util.Log.i(TAG, "art: record for $uri ${if (record.isBlank()) "not found" else "is '$record'"}")
-            }
-            if (record.isBlank()) delay(ALBUM_WAIT_MS)
-
-            val askedAt = android.os.SystemClock.elapsedRealtime()
-            val found = dev.lelonio.square.data.AppleCatalog.album(record, artist)
-                .takeIf { record.isNotBlank() }
-            _nowPlayingArt.value = found
-            android.util.Log.i(
-                TAG,
-                "art timing: '$record' asked after ${askedAt - artStarted} ms, answered in " +
-                    "${android.os.SystemClock.elapsedRealtime() - askedAt} ms, hero=${found?.heroUrl != null}",
-            )
-
-            // No record found, or one with no sleeve of its own: ask for the
-            // song instead. Spotify's largest cover is 640 across and the player
-            // draws it the width of the screen, so falling back to it is
-            // falling back to a soft picture — where Apple keeps a song's
-            // artwork at several thousand.
-            if (found?.coverUrl == null && title.isNotBlank()) {
-                val fromSong = dev.lelonio.square.data.AppleCatalog.song(title, artist, record)
-                if (fromSong != null) {
-                    _nowPlayingArt.value = (found ?: dev.lelonio.square.data.AppleCatalog.Album(
-                        heroUrl = null,
-                        coverUrl = null,
-                    )).copy(coverUrl = fromSong)
-                }
-            }
-            _nowPlayingArtPending.value = false
-        }
-    }
-
-    /**
-     * What was filed for a downloaded song when it was asked about.
-     *
-     * Null and [album] null are different answers, and the difference is the
-     * whole reason this is wrapped: null means nobody has asked yet, so the
-     * catalogue still might have something; an [album] of null means it was
-     * asked and had nothing, and there is nothing to wait for.
-     */
-    private class KeptArt(val album: dev.lelonio.square.data.AppleCatalog.Album?)
-
-    /**
-     * The pictures kept beside a downloaded song, as the player wants them.
-     *
-     * Only urls with a file behind them: a url whose picture never came down is
-     * a header that draws nothing at all offline. See DownloadExtras.
-     */
-    private suspend fun keptArt(uri: String?): KeptArt? {
-        val track = uri ?: return null
-        return withContext(Dispatchers.IO) {
-            val extras = dev.lelonio.square.download.DownloadExtras
-            val (hero, cover) = extras.art(track) ?: return@withContext null
-            val onDisk = { url: String? -> url?.takeIf { extras.fileOf(it, "art") != null } }
-            val kept = dev.lelonio.square.data.AppleCatalog.Album(
-                heroUrl = onDisk(hero),
-                coverUrl = onDisk(cover),
-            )
-            KeptArt(kept.takeIf { it.heroUrl != null || it.coverUrl != null })
-        }
-    }
-
-    /**
-     * Asks Apple's catalogue for the page's photograph, and its name drawn.
-     *
-     * An album is matched on its own name and its artist's, and the artist is
-     * only known once the tracks are in — so this waits for them rather than
-     * guessing. Everything about it is optional: no network, no match, no
-     * pictures, and the page keeps the header it already has.
-     */
-    private suspend fun dressPage(uri: String, opened: String, kind: DetailKind) {
-        // Offline this still runs. AppleCatalog answers from what it wrote down
-        // and reaches for nothing, so a record whose songs are on the phone
-        // opens on its own photograph in a tunnel; one that was never looked up
-        // simply keeps Spotify's header, as it did before.
-
-        // Whatever happens below, the header stops waiting: an answer, no
-        // answer, or a network that is simply slow. A page that holds its
-        // picture back for a lookup that is never coming is worse than one that
-        // shows Spotify's.
-        viewModelScope.launch {
-            delay(HERO_WAIT_MS)
-            if (_playlist.value.uri == uri) {
-                _playlist.value = _playlist.value.copy(heroPending = false)
-            }
-        }
-        val done = { if (_playlist.value.uri == uri) {
-            _playlist.value = _playlist.value.copy(heroPending = false)
-        } }
-
-        // The name the page was opened with is empty when it was opened from a
-        // link — the title arrives with the rest of it a moment later — and a
-        // lookup for "" is a lookup for nothing.
-        val name = opened.ifBlank {
-            withTimeoutOrNull(ARTIST_WAIT_MS) {
-                while (_playlist.value.uri == uri && _playlist.value.name.isBlank()) {
-                    delay(POLL_INTERVAL_MS)
-                }
-                _playlist.value.name
-            }.orEmpty()
-        }
-        if (name.isBlank()) {
-            done()
-            return
-        }
-
-        if (kind == DetailKind.ARTIST) {
-            val found = dev.lelonio.square.data.AppleCatalog.artist(name)
-            if (found == null) {
-                done()
-                return
-            }
-            if (_playlist.value.uri != uri) return
-            _playlist.value = _playlist.value.copy(
-                heroUrl = found.heroUrl,
-                logoUrl = found.logoUrl,
-                tintHex = found.bgColor,
-                inkHex = found.textHex,
-                heroAspect = found.heroAspect,
-                // The artist's own moving portrait, where Apple files one.
-                motionUrl = found.motionUrl,
-                notes = found.bio,
-                origin = found.origin,
-                heroPending = false,
-            )
-            return
-        }
-
-        // The record's artist, once there is a track to read it off.
-        val artist = withTimeoutOrNull(ARTIST_WAIT_MS) {
-            while (_playlist.value.uri == uri && _playlist.value.tracks.isEmpty()) {
-                delay(POLL_INTERVAL_MS)
-            }
-            _playlist.value.tracks.firstOrNull()?.artist
-        }
-        if (artist == null) {
-            done()
-            return
-        }
-
-        // The catalogue's answer, or the one that came down with the songs.
-        // The rows it writes expire after a month; the pictures beside a
-        // download do not, so a record kept on the phone opens on its own
-        // photograph however long it has been there.
-        val found = dev.lelonio.square.data.AppleCatalog.album(name, artist)
-            ?: keptArt(_playlist.value.tracks.firstOrNull()?.uri)?.album
-        if (found == null) {
-            done()
-            return
-        }
-        if (_playlist.value.uri != uri) return
-        _playlist.value = _playlist.value.copy(
-            heroUrl = found.heroUrl,
-            coverUrl = found.coverUrl,
-            notes = found.notes,
-            tintHex = found.bgColor,
-            inkHex = found.textHex,
-            motionUrl = found.motionUrl,
-            heroPending = false,
-        )
-    }
-
     /**
      * Top tracks and albums for an artist.
      *
@@ -6528,7 +5589,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 .build()
             container.sharedHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext null
-                val json = org.json.JSONObject(response.body.string())
+                val raw = response.body?.string() ?: return@withContext null
+                val json = org.json.JSONObject(raw)
                 val name = json.optString("name").takeIf { it.isNotEmpty() } ?: return@withContext null
                 val img = json.optJSONArray("images")?.optJSONObject(0)?.optString("url")
                 val followers = json.optJSONObject("followers")?.optInt("total") ?: 0
@@ -7015,21 +6077,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
         _playlist.value = _playlist.value.copy(following = !was)
 
-        // The other source follows through its own account.
-        if (!uri.startsWith("spotify:")) {
-            runCatching { container.activeBackend.setFollowing(uri, !was) }
-                .onSuccess {
-                    resetFollowedReleases()
-                    loadFollowedArtists()
-                }
-                .onFailure {
-                    android.util.Log.e(TAG, "follow failed: ${chain(it)}", it)
-                    if (_playlist.value.uri == uri) {
-                        _playlist.value = _playlist.value.copy(following = was)
-                    }
-                }
-            return@launch
-        }
+
 
         // Through the gateway first (see setSpotifyFollowing), so it reaches
         // the account with or without a Web API application. It used to change
@@ -7118,14 +6166,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val savedAlbums: StateFlow<List<CatalogPlaylist>> = _savedAlbums.asStateFlow()
 
     fun loadSavedAlbums() = viewModelScope.launch {
-        // Whichever service is on. What follows is Spotify's own paging; every
-        // other backend answers for itself, and one that keeps no albums
-        // answers with none.
-        if (container.activeBackend.id != BackendId.SPOTIFY) {
-            _savedAlbums.value = runCatching { container.activeBackend.savedAlbums() }
-                .getOrDefault(emptyList())
-            return@launch
-        }
         // The library through the gateway, as the web player reads it; the Web
         // API only when it will not answer.
         container.gateway.savedAlbums()?.let {
@@ -7195,9 +6235,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .getOrDefault(emptyList())
     }
 
-    /** From Spotify's library page for them, or whatever the source keeps. */
+    /** From Spotify's library page for them. */
     private suspend fun readSavedShows(): List<CatalogPlaylist> {
-        if (container.activeBackend.id != BackendId.SPOTIFY) return container.activeBackend.savedShows()
         if (!awaitEngine()) return emptyList()
         val gathered = mutableListOf<CatalogPlaylist>()
         while (gathered.size < MAX_SHOWS) {
@@ -7229,28 +6268,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (System.currentTimeMillis() - newEpisodesAt < NEW_EPISODES_FRESH_MS) return
         newEpisodesJob = viewModelScope.launch {
             val episodes = runCatching {
-                if (container.activeBackend.id != BackendId.SPOTIFY) {
-                    container.activeBackend.newEpisodes()
-                } else {
-                    val shows = _savedShows.value.ifEmpty { readSavedShows().also { _savedShows.value = it } }
-                    val since = java.time.Instant.now().minus(java.time.Duration.ofDays(NEW_EPISODES_DAYS)).toString()
-                    withContext(Dispatchers.IO) {
-                        shows.take(MAX_SHOWS_ASKED).chunked(SHOWS_AT_ONCE).flatMap { batch ->
-                            coroutineScope {
-                                batch.map { show ->
-                                    async {
-                                        container.gateway.showEpisodes(show.uri, 0, EPISODES_A_SHOW)
-                                            ?.let { dev.lelonio.square.data.SpotifyPodcasts.parseEpisodes(it, show.name) }
-                                            ?.tracks.orEmpty()
-                                    }
-                                }.awaitAll().flatten()
-                            }
+                val shows = _savedShows.value.ifEmpty { readSavedShows().also { _savedShows.value = it } }
+                val since = java.time.Instant.now().minus(java.time.Duration.ofDays(NEW_EPISODES_DAYS)).toString()
+                withContext(Dispatchers.IO) {
+                    shows.take(MAX_SHOWS_ASKED).chunked(SHOWS_AT_ONCE).flatMap { batch ->
+                        coroutineScope {
+                            batch.map { show ->
+                                async {
+                                    container.gateway.showEpisodes(show.uri, 0, EPISODES_A_SHOW)
+                                        ?.let { dev.lelonio.square.data.SpotifyPodcasts.parseEpisodes(it, show.name) }
+                                        ?.tracks.orEmpty()
+                                }
+                            }.awaitAll().flatten()
                         }
                     }
-                        .filter { (it.releasedAt ?: "") >= since }
-                        .sortedByDescending { it.releasedAt }
-                        .take(NEW_EPISODES)
-                }.map(container.episodeProgress::apply)
+                }
+                    .filter { (it.releasedAt ?: "") >= since }
+                    .sortedByDescending { it.releasedAt }
+                    .take(NEW_EPISODES)
+                    .map(container.episodeProgress::apply)
             }
                 .onFailure { android.util.Log.w(TAG, "new episodes unavailable: ${describe(it)}") }
                 .getOrNull() ?: return@launch
@@ -7265,11 +6301,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val followedArtists: StateFlow<List<SearchItem>> = _followedArtists.asStateFlow()
 
     fun loadFollowedArtists() = viewModelScope.launch {
-        if (container.activeBackend.id != BackendId.SPOTIFY) {
-            _followedArtists.value = runCatching { container.activeBackend.followedArtists().distinctBy { it.uri } }
-                .getOrDefault(emptyList())
-            return@launch
-        }
         // The gateway first: it answers for anyone signed in, and without an
         // application of one's own it is the only thing that does.
         val fromLibrary = container.gateway.followedArtists()
@@ -7329,10 +6360,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun kindOf(uri: String): DetailKind = when {
         uri.startsWith("spotify:artist:") -> DetailKind.ARTIST
-        // An artist on the other source is an artist too: the page they open on
-        // is the one with the follow button, whichever catalogue they are from.
-        uri.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.ARTIST_PREFIX) ->
-            DetailKind.ARTIST
         uri.startsWith("spotify:album:") -> DetailKind.ALBUM
         dev.lelonio.square.data.SpotifyPodcasts.isShow(uri) -> DetailKind.SHOW
         else -> DetailKind.PLAYLIST
@@ -7391,9 +6418,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         /** How long the app has to stay offline before what needs a connection goes. */
         const val OFFLINE_SETTLE_MS = 4_000L
 
-        /** The waits before each time a song's record is asked for; see loadNowPlayingArt. */
-        val ALBUM_ASK_MS = listOf(0L, 1_500L, 3_000L, 5_000L)
-
         /** The waits before each try at Spotify's home shelves. */
         val HOME_RETRY_MS = listOf(0L, 2_000L, 6_000L)
 
@@ -7445,31 +6469,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
         /** And how many are opened for a song to put in the list under them. */
         const val NEW_SONGS = 18
-
-        /**
-         * How long a header holds its picture back for the other catalogue.
-         *
-         * Long enough for a cached answer and a quick search, short enough that
-         * a bad network costs a moment of plain colour rather than a page with
-         * no picture at all.
-         */
-        const val HERO_WAIT_MS = 1_200L
-
-        /**
-         * How long the player holds its picture back for the other catalogue.
-         *
-         * Long enough for a cached answer and a search on a working connection,
-         * short enough that a bad one costs a moment of colour rather than a
-         * screen with no artwork.
-         */
-        const val ART_WAIT_MS = 1_500L
-
-        /** How long a song's record has to arrive before it is given up on. */
-        const val ALBUM_WAIT_MS = 900L
-
-        /** The shape the header draws a cover in; see PlayerScreen. */
-        const val DETAIL_WIDE = 3
-        const val DETAIL_TALL = 4
 
         /** How long the album lookup waits for a track to name the artist. */
         const val ARTIST_WAIT_MS = 8_000L

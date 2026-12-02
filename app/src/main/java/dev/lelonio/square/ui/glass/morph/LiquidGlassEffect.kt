@@ -217,7 +217,7 @@ fun BackdropEffectScope.liquidGlassMaterial(
         shader.setFloatUniform("uShadowB", 0f, 0f, 0f, 0f)
     }
 
-    if (frostRadius > 0f && android.os.Build.VERSION.SDK_INT >= 33) {
+    if (frostRadius > 0f) {
         val rows = frostRows(settings, frostRadius, shapes?.size ?: 1, shapeData, blendPx * contentScale) ?: return
         renderEffect = rows
     }

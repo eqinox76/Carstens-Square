@@ -12,7 +12,6 @@ import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import dev.lelonio.square.playback.AudioEffects
 import dev.lelonio.square.ui.EXTRA_ALBUM_URI
 import dev.lelonio.square.ui.EXTRA_ARTIST_NAMES
 import dev.lelonio.square.ui.EXTRA_ARTIST_URI
@@ -227,7 +226,6 @@ class SoloistPlayer(
             heldPosition = null
         }
     }
-    private var parameters = PlaybackParameters(AudioEffects.speed.value, AudioEffects.pitch.value)
 
     /**
      * What the player starts with: the engine, and the flows it follows.
@@ -254,7 +252,6 @@ class SoloistPlayer(
                 unfreeze()
             }
         }
-        bindEffects()
         // Another device starting or stopping, or its volume moving, changes
         // what the session says of itself; see remoteTarget.
         scope.launch {
@@ -377,7 +374,7 @@ class SoloistPlayer(
         next.anchor?.let { it.audioAtMs = maxOf(it.audioAtMs, heardAtAudio) }
         frozen = was
         main.removeCallbacks(thaw)
-        main.postDelayed(thaw, (left / AudioEffects.speed.value.coerceAtLeast(0.1f)).toLong() + 3_000)
+        main.postDelayed(thaw, left + 3_000)
         main.removeCallbacks(heardYet)
         main.post(heardYet)
     }
@@ -788,7 +785,7 @@ class SoloistPlayer(
         val position = currentPosition()
         val builder = State.Builder().setAvailableCommands(COMMANDS)
             .setPlayWhenReady(wantPlay, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
-            .setPlaybackParameters(parameters)
+            .setPlaybackParameters(PlaybackParameters.DEFAULT)
         // On the music only while it plays; held still otherwise, so nothing
         // that reads the session runs the time on through a load or a pause.
         if (wantPlay && !buffering) builder.setContentPositionMs { currentPosition() } else builder.setContentPositionMs(position)
@@ -1551,17 +1548,6 @@ class SoloistPlayer(
         return done()
     }
 
-    /**
-     * Tempo and pitch, done by Square's output on the way out of Soloist, as
-     * for the Spotify engine.
-     */
-    override fun handleSetPlaybackParameters(playbackParameters: PlaybackParameters): ListenableFuture<*> {
-        parameters = playbackParameters
-        output.setSpeedAndPitch(playbackParameters.speed, playbackParameters.pitch)
-        AudioEffects.rememberSpeedAndPitch(playbackParameters.speed, playbackParameters.pitch)
-        return done()
-    }
-
     override fun handleStop(): ListenableFuture<*> {
         focus.abandonFocus()
         wantPlay = false
@@ -1690,7 +1676,6 @@ class SoloistPlayer(
             // As far ahead as libpulse says it holds; what it is set to keep
             // until it has said.
             val ahead = SoloistAudio.aheadMs.toLong().takeIf { it > 0 } ?: SoloistEngine.aheadMs(context)
-            val speed = AudioEffects.speed.value.coerceAtLeast(0.1f)
             // Where the song is as the listener sees it: just after a seek,
             // Soloist's own word still has the place before it, and the end
             // was found only once Soloist had gone on to the next song.
@@ -1703,7 +1688,7 @@ class SoloistPlayer(
             } else {
                 CROSSFADE_MARGIN_MS
             }
-            val due = ahead + margin + (CROSSFADE_WATCH_MS * speed).toLong()
+            val due = ahead + margin + CROSSFADE_WATCH_MS
             if (left > due) return
             crossfadedFrom = state.trackSerial
             if (left < ahead) {
@@ -1719,21 +1704,6 @@ class SoloistPlayer(
     private fun scheduleCrossfade() {
         main.removeCallbacks(crossfade)
         main.post(crossfade)
-    }
-
-    // --------------------------------------------------------------- effects
-
-    private fun bindEffects() {
-        scope.launch {
-            kotlinx.coroutines.flow.combine(AudioEffects.speed, AudioEffects.pitch) { s, p -> s to p }
-                .collect { (speed, pitch) -> output.setSpeedAndPitch(speed, pitch) }
-        }
-        scope.launch { AudioEffects.reverb.collect(output::setReverbAmount) }
-        (context.applicationContext as? dev.lelonio.square.SquareApplication)?.effectQuality?.let { quality ->
-            scope.launch {
-                quality.quality.collect { output.setLightEffects(it == dev.lelonio.square.data.EffectQuality.Light) }
-            }
-        }
     }
 
     // ----------------------------------------------------------------- items

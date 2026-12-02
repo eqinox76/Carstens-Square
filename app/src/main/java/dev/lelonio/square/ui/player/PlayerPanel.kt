@@ -42,18 +42,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.lelonio.square.R
 import dev.lelonio.square.data.Lyrics
-import dev.lelonio.square.playback.EffectPreset
 import androidx.compose.foundation.layout.RowScope
 import dev.lelonio.square.ui.glass.LiquidBottomTab
 import dev.lelonio.square.ui.glass.LiquidBottomTabs
 import dev.lelonio.square.ui.glass.LiquidSlider
-import kotlin.math.ln
-import kotlin.math.pow
 import kotlin.math.roundToInt
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Fill
 import com.adamglin.phosphoricons.Regular
-import com.adamglin.phosphoricons.regular.Plus
 import com.adamglin.phosphoricons.regular.SlidersHorizontal
 import com.adamglin.phosphoricons.regular.TextAa
 import com.adamglin.phosphoricons.fill.SlidersHorizontal
@@ -64,7 +60,6 @@ import com.adamglin.phosphoricons.regular.Queue
 import com.adamglin.phosphoricons.regular.VinylRecord
 import com.adamglin.phosphoricons.fill.Info
 import com.adamglin.phosphoricons.regular.Info
-import com.adamglin.phosphoricons.regular.X
 import com.adamglin.phosphoricons.regular.Sparkle
 import dev.lelonio.square.ui.glass.pressable
 
@@ -100,16 +95,6 @@ fun PlayerPanelSection(
     positionMs: androidx.compose.runtime.State<Long>,
     onPlayQueueItem: (Int) -> Unit,
     onSeek: (Long) -> Unit,
-    speed: Float,
-    pitch: Float,
-    reverb: Float,
-    onSpeed: (Float) -> Unit,
-    onPitch: (Float) -> Unit,
-    onReverb: (Float) -> Unit,
-    presets: List<EffectPreset>,
-    onApplyPreset: (EffectPreset) -> Unit,
-    onSavePreset: (String) -> Unit,
-    onDeletePreset: (String) -> Unit,
     /** The layer the panel refracts; see the liquid-glass note in PlayerScreen. */
     backdrop: dev.lelonio.square.ui.glass.backdrop.Backdrop,
     modifier: Modifier = Modifier,
@@ -128,27 +113,12 @@ fun PlayerPanelSection(
         // The queue in here too: it opens in the same middle of the screen as
         // the others, and a button for it beside the title was one more
         // control in a row that already had the radio and the heart.
-        // Whether anything is being done to the sound right now.
-        val speed by dev.lelonio.square.playback.AudioEffects.speed
-            .collectAsStateWithLifecycle()
-        val pitch by dev.lelonio.square.playback.AudioEffects.pitch
-            .collectAsStateWithLifecycle()
-        val reverb by dev.lelonio.square.playback.AudioEffects.reverb
-            .collectAsStateWithLifecycle()
-        val effectsOn = speed != 1f || pitch != 1f || reverb > 0f
-        val karaoke by dev.lelonio.square.playback.AudioEffects.karaoke
-            .collectAsStateWithLifecycle()
-        // The official SDK mixes its own audio, so it has no effects to offer.
-        val sdkPlayback by dev.lelonio.square.playback.websdk.WebSdkRecovery.inUse
-            .collectAsStateWithLifecycle()
-        val karaokeOn = karaoke > 0f && !sdkPlayback
-
-        val views = remember(sdkPlayback, showCover) {
+        val views = remember(showCover) {
             listOfNotNull(
                 PlayerPanel.NONE.takeIf { showCover },
                 PlayerPanel.LYRICS,
                 PlayerPanel.QUEUE,
-                PlayerPanel.EFFECTS.takeUnless { sdkPlayback },
+                PlayerPanel.EFFECTS,
                 PlayerPanel.INFO,
             )
         }
@@ -191,9 +161,6 @@ fun PlayerPanelSection(
                 activeIcon = PhosphorIcons.Fill.TextAa,
                 label = stringResource(R.string.lyrics),
                 selected = selected == views.indexOf(PlayerPanel.LYRICS),
-                // The karaoke lives in this view and keeps working with the
-                // panel shut; see the same halo on the effects tab.
-                marked = karaokeOn,
             ) { onSelect(PlayerPanel.LYRICS) }
             PanelTab(
                 icon = PhosphorIcons.Regular.Queue,
@@ -201,12 +168,11 @@ fun PlayerPanelSection(
                 label = stringResource(R.string.queue),
                 selected = selected == views.indexOf(PlayerPanel.QUEUE),
             ) { onSelect(PlayerPanel.QUEUE) }
-            if (!sdkPlayback) PanelTab(
+            PanelTab(
                 icon = PhosphorIcons.Regular.SlidersHorizontal,
                 activeIcon = PhosphorIcons.Fill.SlidersHorizontal,
                 label = stringResource(R.string.effects),
                 selected = selected == views.indexOf(PlayerPanel.EFFECTS),
-                marked = effectsOn,
             ) { onSelect(PlayerPanel.EFFECTS) }
             PanelTab(
                 icon = PhosphorIcons.Regular.Info,
@@ -289,90 +255,18 @@ data class QueueEntry(
 )
 
 /**
- * Tempo, pitch and reverb.
- *
- * Speed and pitch are separate controls on purpose: resampling would move both
- * at once, and the whole point of asking for them separately is being able to
- * slow a track down without dropping it an octave. The platform's time
- * stretcher does the work — see [dev.lelonio.square.playback.AudioOutput].
+ * Lyrics timing offset and sleep timer.
  */
 @Composable
 internal fun EffectsPanel(
-    speed: Float,
-    pitch: Float,
-    reverb: Float,
-    onSpeed: (Float) -> Unit,
-    onPitch: (Float) -> Unit,
-    onReverb: (Float) -> Unit,
-    presets: List<EffectPreset>,
-    onApplyPreset: (EffectPreset) -> Unit,
-    onSavePreset: (String) -> Unit,
-    onDeletePreset: (String) -> Unit,
     backdrop: dev.lelonio.square.ui.glass.backdrop.Backdrop,
 ) {
-    var naming by remember { mutableStateOf(false) }
-
     Column(
         Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 16.dp),
     ) {
-        PresetRow(
-            presets = presets,
-            speed = speed,
-            pitch = pitch,
-            reverb = reverb,
-            onApply = onApplyPreset,
-            onDelete = onDeletePreset,
-            onSaveCurrent = { naming = true },
-        )
-
-        if (naming) {
-            SavePresetDialog(
-                onDismiss = { naming = false },
-                onConfirm = {
-                    onSavePreset(it)
-                    naming = false
-                },
-            )
-        }
-
-        EffectSlider(
-            label = stringResource(R.string.speed),
-            value = speed,
-            // Below half speed the stretcher smears badly and above double the
-            // track stops being recognisable; both ends are past the useful part.
-            scale = RatioScale,
-            reading = { "%.2f×".format(it) },
-            backdrop = backdrop,
-            onChange = onSpeed,
-            onReset = { onSpeed(1f) },
-        )
-
-        EffectSlider(
-            label = stringResource(R.string.pitch),
-            value = pitch,
-            scale = RatioScale,
-            // Semitones read better than a ratio for pitch: "+3" is a musical
-            // amount, "1.19×" is not.
-            reading = ::formatSemitones,
-            backdrop = backdrop,
-            onChange = onPitch,
-            onReset = { onPitch(1f) },
-        )
-
-        val off = stringResource(R.string.off)
-        EffectSlider(
-            label = stringResource(R.string.reverb),
-            value = reverb,
-            scale = LinearScale,
-            reading = { if (it <= 0f) off else "${(it * 100).roundToInt()}%" },
-            backdrop = backdrop,
-            onChange = onReverb,
-            onReset = { onReverb(0f) },
-        )
-
         // How late the words come, for the headphones in use (#143): the
         // sound reaches Bluetooth headphones a moment after the player has
         // it, and the words are timed to the player. Kept per output, so the
@@ -509,144 +403,15 @@ private val SleepLengths = listOf(5, 15, 30, 45, 60)
  * rather than through a separate edit mode: there are only ever a handful of
  * these, and a mode to manage four chips is more interface than the job needs.
  */
-@Composable
-private fun PresetRow(
-    presets: List<EffectPreset>,
-    speed: Float,
-    pitch: Float,
-    reverb: Float,
-    onApply: (EffectPreset) -> Unit,
-    onDelete: (String) -> Unit,
-    onSaveCurrent: () -> Unit,
-) {
-    Text(
-        stringResource(R.string.presets),
-        style = MaterialTheme.typography.labelLarge,
-        color = GlassInkDim,
-        modifier = Modifier.padding(bottom = 8.dp),
-    )
-
-    val rowScroll = rememberScrollState()
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .then(dev.lelonio.square.ui.components.SideScrollNoBack)
-            .horizontalEdgeFade(rowScroll)
-            .horizontalScroll(rowScroll),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        presets.forEach { preset ->
-            val selected = preset.matches(speed, pitch, reverb)
-            Row(
-                Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(
-                        if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.background
-                        },
-                    )
-                    .clickable { onApply(preset) }
-                    .padding(start = 14.dp, end = if (selected && !preset.builtIn) 6.dp else 14.dp)
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    // "Slowed + Reverb" and "Sped Up" are the names these edits
-                    // go by everywhere and are left alone; "Original" is a plain
-                    // word and is read from resources.
-                    if (preset.id == "original") stringResource(R.string.preset_original)
-                    else preset.name,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    color = if (selected) GlassInk else GlassInkDim,
-                )
-                if (selected && !preset.builtIn) {
-                    Icon(
-                        PhosphorIcons.Regular.X,
-                        contentDescription = stringResource(R.string.delete_preset, preset.name),
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier
-                            .padding(start = 4.dp)
-                            .size(16.dp)
-                            .clip(RoundedCornerShape(50))
-                            .clickable { onDelete(preset.id) },
-                    )
-                }
-            }
-        }
-
-        Row(
-            Modifier
-                .clip(RoundedCornerShape(50))
-                .clickable(onClick = onSaveCurrent)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                PhosphorIcons.Regular.Plus,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                stringResource(R.string.save),
-                style = MaterialTheme.typography.bodySmall,
-                color = GlassInk,
-                modifier = Modifier.padding(start = 4.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SavePresetDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    // Upstream's GlassSheet with a field, as every question for a name is.
-    dev.lelonio.square.ui.components.NameDialog(
-        title = stringResource(R.string.save_preset),
-        initial = "",
-        confirmLabel = stringResource(R.string.save),
-        placeholder = stringResource(R.string.name),
-        onConfirm = onConfirm,
-        onDismiss = onDismiss,
-    )
-}
-
-/**
- * How a value is laid out along the track.
- *
- * Speed and pitch are ratios, and distance between ratios is multiplicative:
- * half speed and double speed are the same amount of change, one octave either
- * way. Placed linearly, 1.0 lands a third of the way along a 0.5 to 2 track,
- * so normal sits off centre and the two halves of the control mean different
- * amounts. Placing by log2 fixes both at once, and it is also how the ear
- * hears the difference.
- */
 private interface SliderScale {
     val positions: ClosedFloatingPointRange<Float>
     fun position(value: Float): Float
     fun value(position: Float): Float
 }
 
-/** Symmetric around 1.0: half at one end, double at the other, normal in the middle. */
-private object RatioScale : SliderScale {
-    override val positions = -1f..1f
-    override fun position(value: Float) = (ln(value.toDouble()) / ln(2.0)).toFloat()
-    override fun value(position: Float) = 2f.pow(position)
-}
-
 /** Seconds either way, the words later to the right. */
 private object DelayScale : SliderScale {
     override val positions = -1f..1f
-    override fun position(value: Float) = value
-    override fun value(position: Float) = position
-}
-
-/** For a plain amount, where the number already means what it says. */
-private object LinearScale : SliderScale {
-    override val positions = 0f..1f
     override fun position(value: Float) = value
     override fun value(position: Float) = position
 }
@@ -726,12 +491,6 @@ private fun EffectSlider(
             modifier = Modifier.padding(top = 4.dp),
         )
     }
-}
-
-/** Pitch ratio as semitones, the unit the control is actually thought in. */
-private fun formatSemitones(pitch: Float): String {
-    val semitones = 12.0 * (ln(pitch.toDouble()) / ln(2.0))
-    return "%+.1f st".format(semitones)
 }
 
 @Composable

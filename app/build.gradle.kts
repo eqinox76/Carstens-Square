@@ -7,34 +7,10 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-/**
- * ABIs to build the native core for.
- *
- * arm64 covers every phone made in the last decade, and each extra ABI is a full
- * extra Rust build (~2 min from cold), so the default is deliberately just the
- * one. Add "x86_64" for the emulator and "armeabi-v7a" for pre-2015 hardware.
- */
-/**
- * Every ABI a release ships, with a universal APK besides, only when asked:
- * `-Psquare.allAbis=true`, which both GitHub workflows pass (release and the
- * build on every push), so GitHub always makes all three APKs. A build here is
- * arm64 alone, which is every phone this is run on, and the Rust engine and
- * Bungee built once instead of twice.
- */
-val allAbis = (findProperty("square.allAbis") as String?)?.toBoolean() == true
-val nativeAbis = if (allAbis) listOf("arm64-v8a", "armeabi-v7a") else listOf("arm64-v8a")
-
 /** NDK used for both AGP and the Cargo cross-build; keep the two in step. */
 val ndkVersionForCargo = (findProperty("square.ndkVersion") as String?)?.takeIf { it.isNotBlank() }
     ?: System.getenv("ANDROID_NDK_HOME")?.takeIf { it.isNotBlank() }?.let { File(it).name }
     ?: "28.2.13676358"
-
-/** Maps Android ABI names to Rust target triples. */
-val rustTargets = mapOf(
-    "arm64-v8a" to "aarch64-linux-android",
-    "armeabi-v7a" to "armv7-linux-androideabi",
-    "x86_64" to "x86_64-linux-android",
-)
 
 /**
  * The release signing details, when there are any.
@@ -57,33 +33,20 @@ android {
 
     defaultConfig {
         applicationId = "dev.lelonio.square"
-        // cpal's Android host is AAudio, which the ndk crate gates at API 26.
-        minSdk = 26
-        // soloist-android spike: 28 lets the app execute what it downloads.
+        minSdk = 35
         targetSdk = 35
         versionCode = (findProperty("square.versionCode") as String?)?.toIntOrNull() ?: 76
         versionName = (findProperty("square.versionName") as String?)?.takeIf { it.isNotBlank() } ?: "2.11.4"
         buildConfigField("boolean", "VERBOSE_LOG", "false")
         buildConfigField("boolean", "GLASS_FLAGS", "false")
-
-        // Bungee only for the ABIs that ship; see the splits below.
-        externalNativeBuild {
-            cmake {
-                abiFilters += nativeAbis
-            }
-        }
     }
 
-    // One APK per ABI, and a universal one for whoever does not know which
-    // their phone is. The split sets the ABIs, so the NDK filter it would
-    // conflict with is not set; CMake is told the same list, or it would build
-    // Bungee for ABIs nothing ships.
     splits {
         abi {
             isEnable = true
             reset()
-            include(*nativeAbis.toTypedArray())
-            isUniversalApk = allAbis
+            include("arm64-v8a")
+            isUniversalApk = false
         }
     }
 
@@ -161,8 +124,6 @@ android {
     }
 
     compileOptions {
-        // Required by the vendored :innertube module, which reads java.time.
-        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -177,24 +138,6 @@ android {
         compose = true
         // Off by default since AGP 8; SquareApplication reads BuildConfig.DEBUG.
         buildConfig = true
-    }
-
-    // Bungee and its JNI wrapper. The Rust core is not built here — it is
-    // cross-compiled by the cargoBuild task and dropped into jniLibs.
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            val installedCmake = (findProperty("square.cmakeVersion") as String?)?.takeIf { it.isNotBlank() }
-                ?: System.getenv("ANDROID_HOME")
-                    ?.let { File(it, "cmake").listFiles() }
-                    ?.filter { it.isDirectory && it.name.startsWith("3.") }
-                    ?.map { it.name }
-                    ?.sorted()
-                    ?.lastOrNull()
-            if (installedCmake != null) {
-                version = installedCmake
-            }
-        }
     }
 
     // Soloist's runtime (glibc's loader and libraries, our libpulse, the
@@ -215,7 +158,7 @@ android {
         // The universal APK would otherwise carry the x86 builds some
         // dependencies ship, without the Rust core: installable on an x86
         // device, and closing at once there.
-        jniLibs.excludes += listOf("lib/x86/**", "lib/x86_64/**")
+        jniLibs.excludes += listOf("lib/x86/**", "lib/x86_64/**", "lib/armeabi-v7a/**")
     }
 }
 
@@ -223,7 +166,6 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // The real org.json for the JVM tests: android.jar carries only stubs.
     testImplementation("org.json:json:20240303")
-    implementation(libs.timber)
     // The Jam's invite as a QR code; see JamSection.
     implementation("com.google.zxing:core:3.5.3")
     // Scanning someone's Jam code: Google's own scanner, which needs no camera
@@ -235,9 +177,6 @@ dependencies {
     implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.browser)
-    // An isolated JavaScript engine, no page around it: runs the challenge
-    // solver YouTube's signed-in streams need; see PlayerChallenges.
-    implementation(libs.androidx.javascriptengine)
     implementation(libs.reorderable)
     implementation(libs.androidx.security.crypto)
     implementation(libs.androidx.lifecycle.runtime.compose)
@@ -257,8 +196,6 @@ dependencies {
     // DASH, for Spotify's own video: its manifest is a set of segment
     // templates, which is what a DASH source is built to walk.
     implementation(libs.media3.exoplayer.dash)
-    // Apple's animated covers are HLS; see AppleCatalog and MotionCover.
-    implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.ui)
 
     implementation(libs.kotlinx.coroutines.android)
@@ -268,74 +205,13 @@ dependencies {
     implementation(libs.okhttp.logging)
     implementation(libs.retrofit)
     implementation(libs.retrofit.serialization)
-    implementation(libs.newpipe.extractor)
-    implementation(project(":innertube"))
     implementation(libs.coil.compose)
     implementation(libs.androidx.palette)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.backdrop)
     implementation(libs.kyant.shapes)
     implementation(libs.phosphor)
-
-    coreLibraryDesugaring(libs.desugaring)
 }
-
-/** Pinned so a build is not at the mercy of upstream's next commit. */
-val bungeeTag = "v2.4.24"
-
-/**
- * Clones Bungee, the time-stretching library behind the speed and pitch
- * controls.
- *
- * Fetched rather than vendored: Bungee is MPL-2.0, and keeping the licensed
- * sources exactly as upstream published them — pinned to a tag, never edited —
- * keeps the obligation simple. The build only compiles them; the patched copy
- * of librespot under native/vendor is vendored precisely because it *is*
- * modified, and that difference is the reason for treating the two differently.
- */
-val fetchBungee by tasks.registering {
-    group = "build"
-    description = "Clones the Bungee time-stretch library if it is not present"
-
-    // Everything is resolved here rather than inside the action: a task action
-    // that touches the build script gets captured with it, which the
-    // configuration cache refuses to serialize.
-    val target = rootProject.file("native-dsp/bungee")
-    val marker = target.resolve("bungee/Bungee.h")
-    val tag = bungeeTag
-    val tries = 3
-    val retryMs = 5_000L
-    outputs.dir(target)
-
-    doLast {
-        if (marker.exists()) return@doLast
-
-        // git's own words kept and put in the failure. Inherited, they went to
-        // a daemon's output that CI never shows, and a release failed on
-        // "could not clone" with nothing to say which host refused. Tried a
-        // few times: the submodules come from three different hosts, and any
-        // one of them having a bad minute was a failed release.
-        var output = ""
-        repeat(tries) { attempt ->
-            target.deleteRecursively()
-            target.parentFile.mkdirs()
-            val process = ProcessBuilder(
-                "git", "clone",
-                "--depth", "1",
-                "--branch", tag,
-                "--recurse-submodules", "--shallow-submodules",
-                "https://github.com/bungee-audio-stretch/bungee.git",
-                target.absolutePath,
-            ).redirectErrorStream(true).start()
-            output = process.inputStream.bufferedReader().readText()
-            if (process.waitFor() == 0 && marker.exists()) return@doLast
-            logger.warn("Bungee clone attempt ${attempt + 1} of $tries failed:\n$output")
-            if (attempt < tries - 1) Thread.sleep(retryMs * (attempt + 1))
-        }
-        error("could not clone Bungee $tag into $target:\n$output")
-    }
-}
-
 
 /**
  * Cross-compiles the Rust core and drops the resulting `.so` files straight into
@@ -363,10 +239,6 @@ val cargoBuild by tasks.registering(Exec::class) {
     outputs.dir(layout.projectDirectory.dir("src/main/jniLibs"))
 
     val outputDir = layout.projectDirectory.dir("src/main/jniLibs").asFile.absolutePath
-    val abiArgs = nativeAbis.flatMap { listOf("-t", it) }
-    // -P 26 must match minSdk: libaaudio.so only exists in the sysroot from API
-    // 26 up, and cargo-ndk otherwise links against API 21 and fails with
-    // "unable to find library -laaudio".
     // The rustup cargo by absolute path, not whatever `cargo` resolves to first.
     // A Homebrew rust earlier on PATH has neither the Android targets nor a new
     // enough rustc for the dependency tree, and the failure it produces
@@ -374,16 +246,13 @@ val cargoBuild by tasks.registering(Exec::class) {
     val cargo = File(System.getProperty("user.home"), ".cargo/bin/cargo")
         .takeIf { it.canExecute() }?.absolutePath ?: "cargo"
     commandLine(
-        listOf(cargo, "ndk") + abiArgs +
-            listOf("-P", "26", "-o", outputDir, "build", "--release"),
+        listOf(cargo, "ndk", "-t", "arm64-v8a", "-P", "35", "-o", outputDir, "build", "--release"),
     )
 
     // Everything is resolved here rather than in a doFirst block: a task action
     // closure would capture the build script instance, which the configuration
     // cache refuses to serialize.
     val ndkDir = File(android.sdkDirectory, "ndk/$ndkVersionForCargo")
-    val unmappedAbis = nativeAbis.filterNot { rustTargets.containsKey(it) }
-    require(unmappedAbis.isEmpty()) { "No Rust target mapped for ABI(s): $unmappedAbis" }
     require(ndkDir.isDirectory) {
         "NDK $ndkVersionForCargo not found at $ndkDir — install it with " +
             "sdkmanager --install \"ndk;$ndkVersionForCargo\""
@@ -404,8 +273,3 @@ val cargoBuild by tasks.registering(Exec::class) {
 
 tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }
     .configureEach { dependsOn(cargoBuild) }
-
-// CMake reads Bungee's sources at configure time, so the clone has to have
-// happened before any of the native build tasks run.
-tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("buildCMake") }
-    .configureEach { dependsOn(fetchBungee) }

@@ -71,15 +71,11 @@ private val WIRED = setOf(
  * that is where Android sends music whenever one is.
  */
 private fun currentOutput(audio: AudioManager): AudioOutput {
-    val routed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        runCatching {
-            audio.getAudioDevicesForAttributes(
-                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build(),
-            ).firstOrNull()
-        }.getOrNull()
-    } else {
-        null
-    }
+    val routed = runCatching {
+        audio.getAudioDevicesForAttributes(
+            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build(),
+        ).firstOrNull()
+    }.getOrNull()
     val device = routed ?: runCatching {
         val outputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
         outputs.firstOrNull { it.type in WIRELESS } ?: outputs.firstOrNull { it.type in WIRED }

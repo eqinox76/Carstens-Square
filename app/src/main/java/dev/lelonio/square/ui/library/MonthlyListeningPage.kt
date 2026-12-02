@@ -76,8 +76,6 @@ import java.util.Locale
 @Composable
 fun MonthlyListeningPage(
     events: List<ListeningEvent>,
-    /** Which note goes at the bottom: what Square can and cannot count. */
-    fromSpotify: Boolean,
     backdrop: Backdrop,
     contentPadding: PaddingValues,
     onBack: () -> Unit,
@@ -133,7 +131,7 @@ fun MonthlyListeningPage(
             ) {
                 Body(summary)
                 Text(
-                    stringResource(if (fromSpotify) R.string.recap_partial else R.string.recap_partial_youtube),
+                    stringResource(R.string.recap_partial),
                     style = MaterialTheme.typography.bodySmall,
                     color = InkDim,
                 )

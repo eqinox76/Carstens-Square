@@ -51,7 +51,6 @@ object DownloadExtras {
      * the answers name jpg files that are still on the phone, so nothing would
      * have gone looking for the smaller ones.
      */
-    private const val ART = "apple4"
 
     private var root: File? = null
 
@@ -71,12 +70,6 @@ object DownloadExtras {
             ?.followRedirects(true)
             ?.build()
         forgetArtAnswers()
-        // Answers filed by a matching this build no longer trusts; see ART.
-        root?.let { here ->
-            here.listFiles()
-                ?.filter { it.isDirectory && it.name.startsWith("apple") && it.name != ART }
-                ?.forEach { runCatching { it.deleteRecursively() } }
-        }
     }
 
     fun attach(downloadsRoot: File, isKept: (String) -> Boolean) =
@@ -111,29 +104,6 @@ object DownloadExtras {
             url = android.net.Uri.fromFile(file).toString(),
             isVideo = video,
         )
-    }
-
-    /**
-     * The other catalogue's pictures of the record a downloaded song is on.
-     *
-     * Kept per track rather than per record because a track is what the index
-     * knows: the download store holds songs, and the record they belong to is a
-     * name on each of them. Both urls may be absent — the answer is filed all
-     * the same, and its presence is what says this song has been asked about.
-     */
-    fun rememberArt(trackUri: String, heroUrl: String?, coverUrl: String?) {
-        val answer = JSONObject()
-            .put("hero", heroUrl.orEmpty())
-            .put("cover", coverUrl.orEmpty())
-        remember(ART, trackUri, answer.toString())
-    }
-
-    /** The tall picture and the sleeve kept for a track, either of them null. */
-    fun art(trackUri: String): Pair<String?, String?>? {
-        val raw = recall(ART, trackUri) ?: return null
-        val answer = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-        return answer.optString("hero").takeIf { it.isNotBlank() } to
-            answer.optString("cover").takeIf { it.isNotBlank() }
     }
 
     /**
@@ -283,13 +253,7 @@ object DownloadExtras {
                     if (scaled !== raw) raw.recycle()
 
                     part.outputStream().use { out ->
-                        @Suppress("DEPRECATION") // WEBP is fine on API 26+; WEBP_LOSSY needs API 30
-                        val format = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                            Bitmap.CompressFormat.WEBP_LOSSY
-                        } else {
-                            Bitmap.CompressFormat.WEBP
-                        }
-                        scaled.compress(format, ART_WEBP_QUALITY, out)
+                        scaled.compress(Bitmap.CompressFormat.WEBP_LOSSY, ART_WEBP_QUALITY, out)
                     }
                     scaled.recycle()
                 } else {
@@ -394,7 +358,7 @@ object DownloadExtras {
 
     /** Drops everything kept for a track that is no longer downloaded. */
     fun forget(trackUri: String) {
-        listOf("lyrics", "canvas", ART).forEach { kind ->
+        listOf("lyrics", "canvas").forEach { kind ->
             fileFor(kind, trackUri)?.let { runCatching { it.delete() } }
             oldFileFor(kind, trackUri)?.let { runCatching { it.delete() } }
         }
@@ -439,24 +403,9 @@ object DownloadExtras {
             look("canvas", uri)
             listOfNotNull(fileFor("canvas", uri)?.name, oldFileFor("canvas", uri)?.name)
         }
-        val keepApple = trackUris.flatMapTo(mutableSetOf()) { uri ->
-            look(ART, uri)
-            listOfNotNull(fileFor(ART, uri)?.name, oldFileFor(ART, uri)?.name)
-        }
         val keepArt = coverUrls.flatMapTo(mutableSetOf()) { url ->
             look("art", url)
             listOfNotNull(fileFor("art", url)?.name, oldFileFor("art", url)?.name)
-        }
-
-        // The tall pictures are named by the answers that point at them, the
-        // same way the Canvas videos are: read while those answers are still
-        // here to be read.
-        trackUris.forEach { uri ->
-            art(uri)?.toList()?.filterNotNull()?.forEach { url ->
-                look("art", url)
-                fileFor("art", url)?.let { keepArt += it.name }
-                oldFileFor("art", url)?.let { keepArt += it.name }
-            }
         }
 
         // Read before the Canvas answers are pruned: a video is named after the
@@ -477,7 +426,6 @@ object DownloadExtras {
         forgetArtAnswers()
         prune("lyrics", keepLyrics)
         prune("canvas", keepCanvas)
-        prune(ART, keepApple)
         prune("art", keepArt)
         prune("video", keepVideo)
     }

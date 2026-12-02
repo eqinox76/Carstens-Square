@@ -119,15 +119,3 @@ data class ArtistShelf(
     /** The whole of it, where the source has a page for that. */
     val moreUri: String? = null,
 )
-
-/** Everything a YouTube Music artist page holds. */
-data class YouTubeArtistPage(
-    val name: String,
-    val artworkUrl: String?,
-    val description: String?,
-    val subscribers: String?,
-    val monthlyListeners: String?,
-    val topSongs: List<CatalogTrack>,
-    val topSongsMoreUri: String?,
-    val shelves: List<ArtistShelf>,
-)

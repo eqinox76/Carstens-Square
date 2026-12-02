@@ -93,7 +93,16 @@ object SpotifyVideoMode {
         if (enabled) _generation.value = _generation.value + 1
     }
 
-    /** Back to sound alone, for when the track or the source changes under it. */
+    private val _pictureInPicture = MutableStateFlow(false)
+
+    /** Whether the app is currently a floating Picture-in-Picture window. */
+    val pictureInPicture: StateFlow<Boolean> = _pictureInPicture.asStateFlow()
+
+    fun setPictureInPicture(active: Boolean) {
+        _pictureInPicture.value = active
+    }
+
+    /** Back to sound alone, for when the track changes under it. */
     fun reset() {
         _enabled.value = false
     }

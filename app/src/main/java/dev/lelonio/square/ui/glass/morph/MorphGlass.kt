@@ -49,7 +49,7 @@ object LiquidGlassRenderer {
     private var available by mutableStateOf(true)
 
     val enabled: Boolean
-        get() = available && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        get() = available
 
     /**
      * The menus' blend group, on the single-input program the bars use.
@@ -413,7 +413,7 @@ fun Modifier.liquidGlassGroup(
  * same.
  */
 private fun blurEffect(sigmaPx: Float): androidx.compose.ui.graphics.RenderEffect? {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || sigmaPx <= 0.5f) return null
+    if (sigmaPx <= 0.5f) return null
     val radius = (sigmaPx - 0.5f) / 0.57735f
     return android.graphics.RenderEffect
         .createBlurEffect(radius, radius, android.graphics.Shader.TileMode.MIRROR)
@@ -433,9 +433,7 @@ private fun nearest(image: ImageBitmap): android.graphics.Shader {
         android.graphics.Shader.TileMode.CLAMP,
         android.graphics.Shader.TileMode.CLAMP,
     )
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        shader.filterMode = android.graphics.BitmapShader.FILTER_MODE_NEAREST
-    }
+    shader.filterMode = android.graphics.BitmapShader.FILTER_MODE_NEAREST
     return shader
 }
 
@@ -450,7 +448,6 @@ private fun writeUniforms(
     width: Float,
     height: Float,
 ): Rect {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return Rect.Zero
     // The visual thickness was tuned at 3x; scale keeps it the same logical width.
     val scale = dpr / 3f
     val lightDirX = cos(settings.lightAngle)

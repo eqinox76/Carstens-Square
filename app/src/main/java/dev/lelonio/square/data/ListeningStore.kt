@@ -29,7 +29,7 @@ import kotlinx.serialization.json.encodeToStream
  */
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 class ListeningStore(context: Context) {
-    enum class Source { SPOTIFY, YOUTUBE_MUSIC }
+    enum class Source { SPOTIFY }
 
     private val prefs = context.getSharedPreferences("square_listening", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
@@ -38,20 +38,12 @@ class ListeningStore(context: Context) {
     private val cache = HashMap<String, List<ListeningEvent>>()
     private var source = Source.SPOTIFY
 
-    // Each history in a file of its own, written a little after it changes.
-    //
-    // They lived in the preferences, which keep every value in memory for as
-    // long as the app runs, and every ten seconds of listening the whole
-    // history was encoded into one string and the preferences file written
-    // again around it. A long history is megabytes of text: done that often it
-    // ran the app out of memory mid-song.
     private val directory = File(context.filesDir, "listening")
     private val writer = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val unwritten = HashSet<String>()
     private var writing: Job? = null
 
     init {
-        // The single history from before, which was the Spotify account's.
         val legacy = prefs.getString("events", null)
         val owner = account
         if (legacy != null) {
@@ -68,7 +60,6 @@ class ListeningStore(context: Context) {
     /** Who a source's listens are filed under; null while Spotify has no account. */
     fun ownerOf(source: Source): String? = when (source) {
         Source.SPOTIFY -> account
-        Source.YOUTUBE_MUSIC -> YOUTUBE_OWNER
     }
 
     /** Puts this source's history in [events]. */
@@ -96,26 +87,7 @@ class ListeningStore(context: Context) {
         save(owner, plays.fold(read(owner)) { events, (track, at) -> ListeningHistory.merge(events, track, at) })
     } }
 
-    /** Plays read from YouTube Music's history; see [YouTubeListening.plays]. */
-    suspend fun importRemote(plays: List<YouTubeListening.RemotePlay>, owner: String) = withContext(Dispatchers.IO) { lock.withLock {
-        if (!known(owner)) return@withLock
-        save(owner, plays.fold(read(owner)) { events, play ->
-            ListeningHistory.mergeRemote(events, play.track, play.at, play.window)
-        })
-    } }
-
-    /** The songs YouTube Music's history listed last time, newest first, and when. */
-    fun youtubeReading(): Pair<List<String>, Long>? {
-        val at = prefs.getLong("youtube-read-at", 0L).takeIf { it > 0 } ?: return null
-        val songs = prefs.getString("youtube-read", null)?.split('\n')?.filter { it.isNotEmpty() } ?: return null
-        return songs to at
-    }
-
-    fun keepYoutubeReading(songs: List<String>, at: Long) {
-        prefs.edit().putString("youtube-read", songs.joinToString("\n")).putLong("youtube-read-at", at).apply()
-    }
-
-    /** Signing out of Spotify: its history goes, YouTube Music's stays. */
+    /** Signing out of Spotify: its history goes. */
     suspend fun clear() = withContext(Dispatchers.IO) { lock.withLock {
         val old = account
         prefs.edit().remove("account").apply { if (old != null) remove(key(old)) }.apply()
@@ -126,7 +98,7 @@ class ListeningStore(context: Context) {
     /** Writes what has not been written yet, now; when the player stops. */
     suspend fun flush() = withContext(Dispatchers.IO) { lock.withLock { writeUnwritten() } }
 
-    private fun known(owner: String) = owner == YOUTUBE_OWNER || owner == account
+    private fun known(owner: String) = owner == account
 
     private fun key(owner: String) = "events:$owner"
 
@@ -138,7 +110,6 @@ class ListeningStore(context: Context) {
             runCatching { kept.inputStream().buffered().use { json.decodeFromStream(serializer, it) } }
                 .getOrDefault(emptyList())
         } else {
-            // Still in the preferences, from before: moved out on first read.
             val legacy = prefs.getString(key(owner), null)
             val events = runCatching { json.decodeFromString(serializer, legacy ?: "[]") }.getOrDefault(emptyList())
             if (legacy != null) {
@@ -167,7 +138,6 @@ class ListeningStore(context: Context) {
         unwritten.clear()
     }
 
-    /** Streamed to the file, never held as one string; replaced whole or not at all. */
     private fun write(owner: String, events: List<ListeningEvent>) {
         runCatching {
             directory.mkdirs()
@@ -185,7 +155,6 @@ class ListeningStore(context: Context) {
     }
 
     companion object {
-        const val YOUTUBE_OWNER = "youtube-music"
         private const val WRITE_DELAY_MS = 30_000L
     }
 }

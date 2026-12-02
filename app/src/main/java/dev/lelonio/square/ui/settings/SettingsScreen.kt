@@ -60,7 +60,6 @@ import com.adamglin.phosphoricons.regular.Lifebuoy
 import com.adamglin.phosphoricons.regular.ShieldCheck
 import com.adamglin.phosphoricons.regular.GearSix
 import com.adamglin.phosphoricons.regular.Palette
-import com.adamglin.phosphoricons.regular.Translate
 import dev.lelonio.square.ui.glass.backdrop.Backdrop
 import dev.lelonio.square.BuildConfig
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -110,10 +109,7 @@ import com.adamglin.phosphoricons.regular.ChatsCircle
 import com.adamglin.phosphoricons.regular.TelegramLogo
 import com.adamglin.phosphoricons.regular.Bug
 import dev.lelonio.square.R
-import dev.lelonio.square.data.AppLanguages
-import dev.lelonio.square.backend.BackendId
 import dev.lelonio.square.data.CrossfadeSteps
-import dev.lelonio.square.data.EffectQuality
 import dev.lelonio.square.data.Quality
 import dev.lelonio.square.ui.MainViewModel
 import dev.lelonio.square.ui.components.Artwork
@@ -148,30 +144,13 @@ fun SettingsScreen(
     onDisconnectWebApi: () -> Unit,
     onLogOut: () -> Unit,
     onShowTutorial: () -> Unit,
-    /** The chosen language tag, empty for the phone's own. */
-    language: String,
-    onLanguage: (String) -> Unit,
     onBack: () -> Unit,
-    /** Opens the Google sign-in web view; see YouTubeLoginScreen. */
-    onYouTubeSignIn: () -> Unit = {},
-    /** After switching channel: the library and the home belong to the new one. */
-    onYouTubeChannelChange: () -> Unit = {},
 ) {
     val ready = state as? MainViewModel.UiState.Ready
     val context = LocalContext.current
     val app = remember(context) {
         context.applicationContext as dev.lelonio.square.SquareApplication
     }
-    /**
-     * Spotify's own settings are hidden while another source is playing.
-     *
-     * Not disabled — removed. The account, the registered Web API application,
-     * the Connect device and the tutorial that explains all three describe a
-     * service the app is not currently using, and leaving them on screen makes
-     * the two sources look like one confused one.
-     */
-    val spotifyActive by app.preferences.backend.collectAsStateWithLifecycle()
-    val showSpotify = spotifyActive == BackendId.SPOTIFY
     // Spotify through the official SDK, which mixes its own audio: none of the
     // engine's crossfade, bitrate, effects or downloads reach it.
     val sdkPlayback by dev.lelonio.square.playback.websdk.WebSdkRecovery.inUse.collectAsStateWithLifecycle()
@@ -305,28 +284,21 @@ fun SettingsScreen(
         item("top") { heading(shown) }
 
         if (shown == null) item("pages") {
-            // On YouTube Music, the Google account says who this is. The
-            // library's own answer outlived a sign-out: the card went on
-            // showing a name, a picture and a count of playlists for an account
-            // the app was no longer signed in to.
-            val youtubeName by app.youtubeAccount.accountName.collectAsStateWithLifecycle()
-            val activeBackend by app.preferences.backend.collectAsStateWithLifecycle()
-            val signedOutOfYouTube = activeBackend == BackendId.YOUTUBE_MUSIC && youtubeName == null
             SettingsIndex(
-                name = ready?.displayName?.takeUnless { signedOutOfYouTube },
-                note = when {
-                    signedOutOfYouTube -> stringResource(R.string.youtube_sign_in)
-                    ready != null -> stringResource(R.string.playlist_count, ready.playlists.size)
-                    else -> stringResource(R.string.log_in_to_resume)
+                name = ready?.displayName,
+                note = if (ready != null) {
+                    stringResource(R.string.playlist_count, ready.playlists.size)
+                } else {
+                    stringResource(R.string.log_in_to_resume)
                 },
-                avatarUrl = ready?.avatarUrl?.takeUnless { signedOutOfYouTube },
+                avatarUrl = ready?.avatarUrl,
             ) { goTo(it) }
         }
 
         // Who this is, before anything that can be done about it. Nothing else
         // on the page is worth as much room: the picture and the name answer
         // the question people open this page with.
-        if (shown == SettingsPage.Account && showSpotify) item("account") {
+        if (shown == SettingsPage.Account) item("account") {
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -365,9 +337,9 @@ fun SettingsScreen(
             }
         }
 
-        if (shown == SettingsPage.Account && showSpotify) groupHeading(Group.SETUP, open = "setup" in openGroups) { toggleGroup("setup") }
+        if (shown == SettingsPage.Account) groupHeading(Group.SETUP, open = "setup" in openGroups) { toggleGroup("setup") }
 
-        if (shown == SettingsPage.Account && showSpotify && "setup" in openGroups) groupItem("webapi", Group.SETUP) {
+        if (shown == SettingsPage.Account && "setup" in openGroups) groupItem("webapi", Group.SETUP) {
             Section(stringResource(R.string.web_api)) {
                 if (webApi.connected) {
                     InfoRow(stringResource(R.string.application), stringResource(R.string.connected))
@@ -387,7 +359,7 @@ fun SettingsScreen(
             }
         }
 
-        if (shown == SettingsPage.Account && showSpotify && "setup" in openGroups) groupItem("tutorial", Group.SETUP) {
+        if (shown == SettingsPage.Account && "setup" in openGroups) groupItem("tutorial", Group.SETUP) {
             Section(stringResource(R.string.guide)) {
                 ActionRow(stringResource(R.string.see_setup_again), destructive = false) {
                     onShowTutorial()
@@ -395,11 +367,11 @@ fun SettingsScreen(
             }
         }
 
-        if (shown == SettingsPage.Account && showSpotify && "setup" in openGroups) groupEnd(Group.SETUP)
+        if (shown == SettingsPage.Account && "setup" in openGroups) groupEnd(Group.SETUP)
 
         if (shown == SettingsPage.Playback) groupHeading(Group.SOUND, open = "sound" in openGroups) { toggleGroup("sound") }
 
-        if (shown == SettingsPage.Playback && showSpotify &&
+        if (shown == SettingsPage.Playback &&
             (dev.lelonio.square.backend.spotify.SpotifyWebPlayback.needed(context) ||
                 dev.lelonio.square.playback.websdk.WebSdkRecovery.isConfigured(context)) && "sound" in openGroups) groupItem("web-sdk-recovery", Group.SOUND) {
             Section(stringResource(R.string.web_sdk_settings_title)) {
@@ -417,20 +389,9 @@ fun SettingsScreen(
             }
         }
 
-        if (shown == SettingsPage.Playback && "sound" in openGroups) groupItem("backend", Group.SOUND) {
-            BackendSection()
-        }
-
-        if (shown == SettingsPage.Playback && showSpotify && "sound" in openGroups &&
+        if (shown == SettingsPage.Playback && "sound" in openGroups &&
             dev.lelonio.square.playback.soloist.SoloistRuntime.isSupported(context)) groupItem("engine", Group.SOUND) {
             EngineSection()
-        }
-
-        if (shown == SettingsPage.Account) item("youtube-account") {
-            YouTubeAccountSection(
-                onSignIn = onYouTubeSignIn,
-                onChannelChange = onYouTubeChannelChange,
-            )
         }
 
         // What is kept on the phone. Under Playback rather than Account: it is
@@ -444,29 +405,12 @@ fun SettingsScreen(
 
         if (shown == SettingsPage.Downloads && !sdkPlayback) groupHeading(Group.DOWNLOADS, open = "downloads" in openGroups) { toggleGroup("downloads") }
 
-        // For YouTube Music too: its downloads wait for Wi-Fi like Spotify's,
-        // and with the section hidden there was no way to say they need not
-        // (#153). Only the parts that are Spotify's own stay with Spotify.
         if (shown == SettingsPage.Downloads && !sdkPlayback && "downloads" in openGroups) groupItem("downloads", Group.DOWNLOADS) {
-            DownloadsSection(backdrop, spotify = showSpotify)
+            DownloadsSection(backdrop)
         }
 
-        // The bitrate is librespot's; ExoPlayer takes what YouTube serves.
-        if (shown == SettingsPage.Playback && showSpotify && !sdkPlayback && "sound" in openGroups) groupItem("quality", Group.SOUND) {
+        if (shown == SettingsPage.Playback && !sdkPlayback && "sound" in openGroups) groupItem("quality", Group.SOUND) {
             QualitySection()
-        }
-
-        // Crossfade: mixed by the engine on Spotify, volume-shaped on YouTube Music.
-        // What happens when the app is swiped away, which is a playback
-        // decision rather than an app one; asked for in #27.
-        // YouTube Music's own, in the place Spotify's quality has.
-        if (shown == SettingsPage.Playback && !showSpotify && "sound" in openGroups) groupItem("youtube-quality", Group.SOUND) {
-            YouTubeQualitySection()
-        }
-
-        // The effects run on our own output, so this one holds for both backends.
-        if (shown == SettingsPage.Playback && !sdkPlayback && "sound" in openGroups) groupItem("effect-quality", Group.SOUND) {
-            EffectQualitySection()
         }
 
         if (shown == SettingsPage.Playback && "sound" in openGroups) groupEnd(Group.SOUND)
@@ -492,43 +436,21 @@ fun SettingsScreen(
                     color = InkDim,
                     modifier = Modifier.padding(start = ROW_TEXT_START, end = 18.dp, bottom = 14.dp),
                 )
-                // Spotify's engine keeps its own audio focus; YouTube Music's
-                // player is ExoPlayer's, which handles focus as one whole.
-                if (showSpotify) {
-                    val pauseForOthers by prefs.pauseForOtherApps.collectAsStateWithLifecycle()
-                    RowDivider()
-                    DownloadSwitch(
-                        label = stringResource(R.string.pause_for_other_apps),
-                        checked = pauseForOthers,
-                        backdrop = backdrop,
-                        icon = PhosphorIcons.Regular.Pause,
-                        onChange = prefs::setPauseForOtherApps,
-                    )
-                    Text(
-                        stringResource(R.string.pause_for_other_apps_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = InkDim,
-                        modifier = Modifier.padding(start = ROW_TEXT_START, end = 18.dp, bottom = 14.dp),
-                    )
-                }
-                // Only where it does anything: SponsorBlock knows YouTube videos.
-                if (!showSpotify) {
-                    val sponsorBlock by prefs.sponsorBlock.collectAsStateWithLifecycle()
-                    RowDivider()
-                    DownloadSwitch(
-                        label = stringResource(R.string.sponsor_block),
-                        checked = sponsorBlock,
-                        backdrop = backdrop,
-                        icon = PhosphorIcons.Regular.Scissors,
-                        onChange = prefs::setSponsorBlock,
-                    )
-                    Text(
-                        stringResource(R.string.sponsor_block_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = InkDim,
-                        modifier = Modifier.padding(start = ROW_TEXT_START, end = 18.dp, bottom = 14.dp),
-                    )
-                }
+                val pauseForOthers by prefs.pauseForOtherApps.collectAsStateWithLifecycle()
+                RowDivider()
+                DownloadSwitch(
+                    label = stringResource(R.string.pause_for_other_apps),
+                    checked = pauseForOthers,
+                    backdrop = backdrop,
+                    icon = PhosphorIcons.Regular.Pause,
+                    onChange = prefs::setPauseForOtherApps,
+                )
+                Text(
+                    stringResource(R.string.pause_for_other_apps_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkDim,
+                    modifier = Modifier.padding(start = ROW_TEXT_START, end = 18.dp, bottom = 14.dp),
+                )
             }
         }
 
@@ -536,7 +458,7 @@ fun SettingsScreen(
             CrossfadeSection(backdrop)
         }
 
-        if (shown == SettingsPage.Playback && showSpotify && "listening" in openGroups) groupItem("normalisation", Group.LISTENING) {
+        if (shown == SettingsPage.Playback && "listening" in openGroups) groupItem("normalisation", Group.LISTENING) {
             NormalisationSection()
         }
 
@@ -546,7 +468,7 @@ fun SettingsScreen(
         }
 
         // Spotify's DJ: offered and played with its voice, or kept out of sight.
-        if (shown == SettingsPage.Playback && showSpotify && "listening" in openGroups) groupItem("spotify-dj", Group.LISTENING) {
+        if (shown == SettingsPage.Playback && "listening" in openGroups) groupItem("spotify-dj", Group.LISTENING) {
             val enabled by app.preferences.spotifyDj.collectAsStateWithLifecycle()
             Section(stringResource(R.string.spotify_dj)) {
                 DownloadSwitch(
@@ -559,7 +481,7 @@ fun SettingsScreen(
             }
         }
 
-        if (shown == SettingsPage.Playback && showSpotify && "listening" in openGroups) groupItem("connected-device-label", Group.LISTENING) {
+        if (shown == SettingsPage.Playback && "listening" in openGroups) groupItem("connected-device-label", Group.LISTENING) {
             val enabled by app.preferences.showConnectedDevice.collectAsStateWithLifecycle()
             Section(stringResource(R.string.connected_device_label)) {
                 DownloadSwitch(
@@ -576,18 +498,14 @@ fun SettingsScreen(
         if (shown == SettingsPage.Playback) groupHeading(Group.LYRICS, open = "lyrics" in openGroups) { toggleGroup("lyrics") }
 
         if (shown == SettingsPage.Playback && "lyrics" in openGroups) groupItem("lyrics-source", Group.LYRICS) {
-            PreferredLyricsSection(showSpotify)
+            PreferredLyricsSection()
         }
 
-        // Where the phone's own .lrc files are; needed from Android 13 (#158).
-        if (shown == SettingsPage.Playback && "lyrics" in openGroups &&
-            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
-        ) groupItem("lyrics-folder", Group.LYRICS) {
+        if (shown == SettingsPage.Playback && "lyrics" in openGroups) groupItem("lyrics-folder", Group.LYRICS) {
             LyricsFolderSection()
         }
 
-        // Spicy Lyrics is asked by Spotify track id, so only on that source.
-        if (shown == SettingsPage.Playback && showSpotify && "lyrics" in openGroups) groupItem("spicy-lyrics", Group.LYRICS) {
+        if (shown == SettingsPage.Playback && "lyrics" in openGroups) groupItem("spicy-lyrics", Group.LYRICS) {
             SpicyLyricsSection()
         }
 
@@ -658,22 +576,6 @@ fun SettingsScreen(
         }
 
         if (shown == SettingsPage.Downloads && "cleanup" in openGroups) groupEnd(Group.CLEANUP)
-
-        if (shown == SettingsPage.App) groupHeading(Group.LANGUAGE, open = "language" in openGroups) { toggleGroup("language") }
-
-        if (shown == SettingsPage.App && "language" in openGroups) groupItem("language", Group.LANGUAGE) {
-            Section(stringResource(R.string.language)) {
-                AppLanguages.forEachIndexed { index, (tag, name) ->
-                    if (index > 0) RowDivider()
-                    ChoiceRow(
-                        label = name.ifEmpty { stringResource(R.string.system_language) },
-                        selected = tag == language,
-                    ) { onLanguage(tag) }
-                }
-            }
-        }
-
-        if (shown == SettingsPage.App && "language" in openGroups) groupEnd(Group.LANGUAGE)
 
         if (shown == SettingsPage.App) groupHeading(Group.APPEARANCE, open = "appearance" in openGroups) { toggleGroup("appearance") }
 
@@ -809,7 +711,7 @@ fun SettingsScreen(
             }
         }
 
-        if (shown == SettingsPage.App && android.os.Build.VERSION.SDK_INT >= 31 && "system" in openGroups) {
+        if (shown == SettingsPage.App && "system" in openGroups) {
             groupItem("links", Group.SYSTEM) {
                 Section(stringResource(R.string.spotify_links)) {
                     Text(
@@ -1017,10 +919,7 @@ fun SettingsScreen(
 
         if (shown == SettingsPage.About && "permissions" in openGroups) groupEnd(Group.PERMISSIONS)
 
-        // Spotify's sign-out, so only while Spotify is the source. On YouTube
-        // Music the account section above has its own, and this one signed the
-        // app out of Spotify from a page about a Google account.
-        if (ready != null && shown == SettingsPage.Account && showSpotify) {
+        if (ready != null && shown == SettingsPage.Account) {
             item("logout") {
                 Section(null) {
                     ActionRow(stringResource(R.string.log_out), destructive = true, onClick = onLogOut)
@@ -1356,41 +1255,6 @@ private fun PageRow(title: String, summary: String, onClick: () -> Unit) {
  * lossless file, so a "lossless" row would be a promise nothing can keep.
  */
 /**
- * Which service the app plays from.
- *
- * The two are not equivalent and the note says so rather than letting the user
- * find out: Spotify is the account's own library, its playlists and its Connect
- * devices, while YouTube Music here is anonymous — the catalogue and search
- * work, an account's own library does not exist to read.
- *
- * Changing it restarts playback, so it is a setting rather than a switch in the
- * player.
- */
-@Composable
-private fun BackendSection() {
-    val context = LocalContext.current
-    val store = remember(context) {
-        (context.applicationContext as dev.lelonio.square.SquareApplication).preferences
-    }
-    val chosen by store.backend.collectAsStateWithLifecycle()
-
-    Section(stringResource(R.string.backend)) {
-        BackendId.entries.forEachIndexed { index, backend ->
-            if (index > 0) RowDivider()
-            ChoiceRow(
-                label = stringResource(
-                    when (backend) {
-                        BackendId.SPOTIFY -> R.string.backend_spotify
-                        BackendId.YOUTUBE_MUSIC -> R.string.backend_youtube
-                    },
-                ),
-                selected = backend == chosen,
-            ) { store.setBackend(backend) }
-        }
-    }
-}
-
-/**
  * Which player plays Spotify: librespot, or Spotify's own Soloist.
  *
  * librespot needs nothing and is what downloads go through. Soloist needs
@@ -1470,118 +1334,6 @@ private fun EngineSection() {
 }
 
 /**
- * The Google account YouTube Music reads a library with.
- *
- * Only shown while that backend is the active one: on Spotify it would be an
- * account for a service the app is not currently playing from.
- *
- * Signing in is optional and the section says so. Search and playback work
- * without it; what it adds is the user's own playlists.
- */
-@Composable
-private fun YouTubeAccountSection(onSignIn: () -> Unit, onChannelChange: () -> Unit) {
-    val context = LocalContext.current
-    val app = remember(context) {
-        context.applicationContext as dev.lelonio.square.SquareApplication
-    }
-    val backend by app.preferences.backend.collectAsStateWithLifecycle()
-    if (backend != BackendId.YOUTUBE_MUSIC) return
-
-    val account = remember(app) { app.youtubeAccount }
-    val name by account.accountName.collectAsStateWithLifecycle()
-    val expired by account.expired.collectAsStateWithLifecycle()
-    val pageId by account.pageId.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-
-    // Asked for once the account is there, and only then: it is a signed-in
-    // call, and there is nothing to switch between while signed out.
-    var channels by remember {
-        mutableStateOf<List<com.metrolist.innertube.models.YouTubeChannel>>(emptyList())
-    }
-    LaunchedEffect(name) {
-        channels = if (name == null) emptyList() else account.channels()
-    }
-
-    Section(stringResource(R.string.youtube_account)) {
-        if (name == null) {
-            ChoiceRow(
-                label = stringResource(R.string.youtube_sign_in),
-                selected = false,
-                onClick = onSignIn,
-            )
-        } else {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        name.orEmpty(),
-                        style = MaterialTheme.typography.titleMedium,
-                        overflow = TextOverflow.Ellipsis,
-                        maxLines = 1,
-                    )
-                    // A cookie Google has stopped accepting. Said here rather
-                    // than left to be guessed from a library that went empty.
-                    if (expired) {
-                        Text(
-                            stringResource(R.string.youtube_session_expired),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = InkDim,
-                        )
-                    }
-                }
-            }
-            if (expired) {
-                RowDivider()
-                ChoiceRow(
-                    label = stringResource(R.string.youtube_sign_in_again),
-                    selected = false,
-                    onClick = onSignIn,
-                )
-            }
-
-            // The channels this Google account owns. One of them is the
-            // personal account nobody uses and another is the channel with the
-            // subscriptions on it, and until this list existed there was no
-            // way to say which one the app was reading.
-            if (channels.size > 1) {
-                RowDivider()
-                Text(
-                    stringResource(R.string.youtube_channel),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = InkDim,
-                    modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp),
-                )
-                channels.forEach { channel ->
-                    ChoiceRow(
-                        label = channel.handle?.takeIf { it.isNotBlank() }
-                            ?.let { "${channel.name} · $it" }
-                            ?: channel.name,
-                        selected = channel.pageId == pageId,
-                    ) {
-                        scope.launch {
-                            // Only a switch that Google accepted is worth
-                            // reloading a library for.
-                            if (account.useChannel(channel)) onChannelChange()
-                        }
-                    }
-                }
-            }
-            RowDivider()
-            ChoiceRow(
-                label = stringResource(R.string.youtube_sign_out),
-                selected = false,
-            ) {
-                scope.launch { app.youtubeBackend.logOut() }
-            }
-        }
-    }
-}
-
-/**
  * The looping clip, on or off for everything.
  *
  * Off is not only "do not draw it": no clip is fetched at all, so a listener who
@@ -1594,7 +1346,6 @@ private fun CanvasSection(backdrop: Backdrop) {
         (context.applicationContext as dev.lelonio.square.SquareApplication).preferences
     }
     val enabled by store.canvasEnabled.collectAsStateWithLifecycle()
-    val source by store.animatedCoverSource.collectAsStateWithLifecycle()
 
     Section(stringResource(R.string.canvas)) {
         DownloadSwitch(
@@ -1604,23 +1355,6 @@ private fun CanvasSection(backdrop: Backdrop) {
             backdrop = backdrop,
             onChange = store::setCanvasEnabled,
         )
-    }
-    // Only with them on: off, nothing moves whichever it would have been.
-    if (enabled) {
-        Section(stringResource(R.string.animated_cover_source)) {
-            dev.lelonio.square.data.PreferencesStore.CoverSource.entries.forEachIndexed { index, choice ->
-                if (index > 0) RowDivider()
-                ChoiceRow(
-                    label = stringResource(
-                        when (choice) {
-                            dev.lelonio.square.data.PreferencesStore.CoverSource.SPOTIFY -> R.string.animated_cover_spotify
-                            dev.lelonio.square.data.PreferencesStore.CoverSource.APPLE_MUSIC -> R.string.animated_cover_apple
-                        },
-                    ),
-                    selected = choice == source,
-                ) { store.setAnimatedCoverSource(choice) }
-            }
-        }
     }
 }
 
@@ -1640,25 +1374,6 @@ private fun AutoplaySection(backdrop: Backdrop) {
             backdrop = backdrop,
             onChange = store::setAutoplayInfinite,
         )
-    }
-}
-
-@Composable
-private fun EffectQualitySection() {
-    val context = LocalContext.current
-    val store = remember(context) {
-        (context.applicationContext as dev.lelonio.square.SquareApplication).effectQuality
-    }
-    val chosen by store.quality.collectAsStateWithLifecycle()
-
-    Section(stringResource(R.string.effect_quality)) {
-        EffectQuality.entries.forEachIndexed { index, quality ->
-            if (index > 0) RowDivider()
-            ChoiceRow(
-                label = stringResource(quality.label),
-                selected = quality == chosen,
-            ) { store.set(quality) }
-        }
     }
 }
 
@@ -1860,7 +1575,7 @@ private fun SpicyLyricsSection() {
  * asks, so a YouTube Music listener is not offered Spotify's own words.
  */
 @Composable
-private fun PreferredLyricsSection(showSpotify: Boolean) {
+private fun PreferredLyricsSection() {
     val context = LocalContext.current
     val store = remember(context) {
         (context.applicationContext as dev.lelonio.square.SquareApplication).preferences
@@ -1868,10 +1583,8 @@ private fun PreferredLyricsSection(showSpotify: Boolean) {
     val chosen by store.preferredLyricsSource.collectAsStateWithLifecycle()
     // Read so that entering or removing a Spicy Lyrics key changes the list.
     val spicyKey by store.spicyLyricsKey.collectAsStateWithLifecycle()
-    val sources = remember(showSpotify, spicyKey) {
-        dev.lelonio.square.backend.lyrics.LyricsLibrary.sourcesFor(
-            if (showSpotify) "spotify:track:" else dev.lelonio.square.backend.youtube.YouTubeBackend.TRACK_PREFIX,
-        )
+    val sources = remember(spicyKey) {
+        dev.lelonio.square.backend.lyrics.LyricsLibrary.sourcesFor("spotify:track:")
     }
     val auto = stringResource(R.string.lyrics_preferred_auto)
     val current = sources.firstOrNull { it.name == chosen }?.label ?: auto
@@ -1986,37 +1699,6 @@ private fun LyricsFolderSection() {
     }
 }
 
-@Composable
-private fun YouTubeQualitySection() {
-    val context = LocalContext.current
-    val store = remember(context) {
-        (context.applicationContext as dev.lelonio.square.SquareApplication).preferences
-    }
-    val chosen by store.youtubeQuality.collectAsStateWithLifecycle()
-    Section(stringResource(R.string.quality)) {
-        dev.lelonio.square.data.PreferencesStore.YouTubeQuality.entries.forEachIndexed { index, quality ->
-            if (index > 0) RowDivider()
-            ChoiceRow(
-                label = stringResource(
-                    when (quality) {
-                        dev.lelonio.square.data.PreferencesStore.YouTubeQuality.AUTO -> R.string.youtube_quality_auto
-                        dev.lelonio.square.data.PreferencesStore.YouTubeQuality.HIGH -> R.string.youtube_quality_high
-                        dev.lelonio.square.data.PreferencesStore.YouTubeQuality.LOW -> R.string.youtube_quality_low
-                    },
-                ),
-                selected = quality == chosen,
-            ) { store.setYoutubeQuality(quality) }
-        }
-        RowDivider()
-        Text(
-            stringResource(R.string.youtube_quality_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = InkDim,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-        )
-    }
-}
-
 /**
  * The third-party code this app ships, and under what.
  *
@@ -2067,8 +1749,6 @@ private fun Licences() {
 @Composable
 private fun DownloadsSection(
     backdrop: Backdrop,
-    /** Spotify the source: its bitrate and its Liked Songs are offered too. */
-    spotify: Boolean = true,
 ) {
     val context = LocalContext.current
     val app = remember(context) {
@@ -2112,21 +1792,18 @@ private fun DownloadsSection(
         RowDivider()
         InfoRow(stringResource(R.string.downloaded_tracks), files.size.toString())
 
-        // Spotify's bitrates; YouTube Music downloads what it serves.
-        if (spotify) {
-            RowDivider()
-            Text(
-                stringResource(R.string.download_quality),
-                style = MaterialTheme.typography.labelLarge,
-                color = InkDim,
-                modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp),
-            )
-            dev.lelonio.square.data.DownloadQuality.entries.forEach { entry ->
-                ChoiceRow(
-                    label = stringResource(entry.label),
-                    selected = entry == quality,
-                ) { settings.setQuality(entry) }
-            }
+        RowDivider()
+        Text(
+            stringResource(R.string.download_quality),
+            style = MaterialTheme.typography.labelLarge,
+            color = InkDim,
+            modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp),
+        )
+        dev.lelonio.square.data.DownloadQuality.entries.forEach { entry ->
+            ChoiceRow(
+                label = stringResource(entry.label),
+                selected = entry == quality,
+            ) { settings.setQuality(entry) }
         }
 
         RowDivider()
@@ -2138,9 +1815,8 @@ private fun DownloadsSection(
             onChange = settings::setWifiOnly,
         )
 
-        // Spotify's Liked Songs, which the switch keeps downloaded.
-        if (spotify) RowDivider()
-        if (spotify) DownloadSwitch(
+        RowDivider()
+        DownloadSwitch(
             label = stringResource(R.string.download_liked_songs),
             icon = PhosphorIcons.Regular.Heart,
             checked = likedSongs,
@@ -2166,7 +1842,6 @@ private fun DownloadsSection(
                     scope.launch {
                         store.removeOwner(dev.lelonio.square.data.DownloadStore.LIKED)
                         store.pruneOrphans().forEach { orphanUri ->
-                            runCatching { dev.lelonio.square.download.YouTubeDownloads.forget(context, orphanUri) }
                             dev.lelonio.square.download.DownloadExtras.forget(orphanUri)
                         }
                     }
@@ -2309,7 +1984,6 @@ private enum class Group(@StringRes val title: Int, @StringRes val summary: Int,
     SETUP(R.string.settings_group_setup, R.string.settings_group_setup_summary, PhosphorIcons.Regular.Key),
     DOWNLOADS(R.string.downloads, R.string.settings_group_downloads_summary, PhosphorIcons.Regular.DownloadSimple),
     CLEANUP(R.string.storage_cleanup, R.string.settings_group_cleanup_summary, PhosphorIcons.Regular.Broom),
-    LANGUAGE(R.string.language, R.string.settings_group_language_summary, PhosphorIcons.Regular.Translate),
     APPEARANCE(R.string.settings_group_appearance, R.string.settings_group_appearance_summary, PhosphorIcons.Regular.Palette),
     SYSTEM(R.string.page_app_system, R.string.settings_group_system_summary, PhosphorIcons.Regular.GearSix),
     ABOUT(R.string.about, R.string.settings_group_about_summary, PhosphorIcons.Regular.Info),
@@ -2615,15 +2289,11 @@ private val SCOPES = listOf(
 
 private val LICENCES = listOf(
     "librespot" to "MIT",
-    "Bungee" to "MPL-2.0",
     "AndroidLiquidGlass" to "Apache-2.0",
     "Phosphor Icons" to "MIT",
     "Coil" to "Apache-2.0",
     "Spicy Lyrics" to "AGPL-3.0",
     "OkHttp / Retrofit" to "Apache-2.0",
-    "yt-dlp ejs" to "Unlicense",
-    "meriyah" to "ISC",
-    "astring" to "MIT",
     // Soloist's runtime: Debian's glibc 2.41-12+deb13u5, patched as
     // soloist/README.md in the source repository describes.
     "GNU C Library (modified, for Soloist)" to "LGPL-2.1-or-later",

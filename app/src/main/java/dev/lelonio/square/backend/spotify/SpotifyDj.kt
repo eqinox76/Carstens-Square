@@ -144,7 +144,7 @@ object SpotifyDj {
     private suspend fun session(context: Context, page: String = ""): List<CatalogTrack> {
         val app = context.applicationContext as SquareApplication
         val answer = JSONObject(
-            NativeBridge.djSession(page, app.language.language(), app.pathfinderKeys.appVersion),
+            NativeBridge.djSession(page, "en", app.pathfinderKeys.appVersion),
         )
         nextPage = answer.optString("next")
         answer.optJSONObject("colors")?.let { colors ->

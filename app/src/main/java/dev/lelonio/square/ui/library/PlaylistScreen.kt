@@ -340,8 +340,7 @@ fun PlaylistScreen(
     val audioPermissionNeeded = state.tracks.any {
         dev.lelonio.square.data.LocalLibrary.isSpotifyLocal(it.uri)
     } && !dev.lelonio.square.data.LocalLibrary.granted(LocalContext.current)
-    val isStation = state.uri?.startsWith("spotify:station:") == true ||
-        dev.lelonio.square.backend.youtube.YouTubeBackend.isStation(state.uri)
+    val isStation = state.uri?.startsWith("spotify:station:") == true
     var sort by remember(state.uri, storedSort, isStation) {
         mutableStateOf(
             if (isStation) {
@@ -422,59 +421,14 @@ fun PlaylistScreen(
     // artwork arrived is not always Spotify's square: colouring a page after an
     // image it is not displaying is what leaves the header and the page below it
     // visibly two different browns.
-    val accent by rememberArtworkColor(state.heroUrl ?: state.coverUrl ?: state.artworkUrl)
+    val accent by rememberArtworkColor(state.artworkUrl)
 
     // The colour of the picture's own bottom edge, which is what the page below
     // it carries on in; see rememberArtworkFootColor.
-    val heroFoot by rememberArtworkFootColor(
-        (state.heroUrl ?: state.coverUrl ?: state.artworkUrl)
-            .takeIf { state.heroUrl != null || !state.heroPending },
-    )
-    // The catalogue's own colour for the page where there is one, and a colour
-    // worked out from the cover where there is not. Theirs is chosen for the
-    // record; ours is the most common colour in a photograph, which on a
-    // portrait is usually somebody's face.
-    // White, with the page's own colour in it.
-    //
-    // The reference never draws pure white on a coloured page: on a green page
-    // its icons are a green-tinted white, and that is most of why the controls
-    // look like part of the picture rather than pasted onto it. A sixth of the
-    // page colour is enough to see and not enough to read as grey.
-    // Not remembered: the tint it is built from now depends on which way the
-    // app is being read, and that changes under the composition rather than
-    // with the record.
-    val inkSource = remember(accent, state.tintHex) {
-        state.tintHex
-            ?.let { hex -> runCatching { Color(android.graphics.Color.parseColor("#$hex")) }.getOrNull() }
-            ?: accent
-    }
-
-    // Not remembered: both halves of this read the theme now, so the answer
-    // changes when the system does. It is two lerps.
-    // The record's own colour, as dark or as light as it is.
-    //
-    // Not taken up towards paper on the light side, which is what had a page
-    // the reference draws in dark brown coming out pink: the catalogue picked
-    // that colour to be a page, and the reference uses it the same way whether
-    // the phone is set to light or dark. The app's own chrome still follows the
-    // system; this is the record's, and it owns its ground.
-    val pageColor = if (state.tintHex != null) {
-        pageColorForHex(state.tintHex, lift = false)
-    } else {
-        footToneFor(heroFoot ?: accent, mix = 0.5f, lift = false)
-    }
-
-    // And the ink this page needs, which its own ground decides — not the
-    // system's setting. A brown page wants light letters in both settings, and
-    // that is exactly what the reference does; see inkOn.
-    // The catalogue's own ink for this page where it gave one — which is what
-    // makes the letters the same letters as the reference's, rather than a
-    // near-white we worked out ourselves and got slightly pink.
-    val catalogueInk = remember(state.inkHex) {
-        state.inkHex?.let { hex ->
-            runCatching { Color(android.graphics.Color.parseColor("#$hex")) }.getOrNull()
-        }
-    }
+    val heroFoot by rememberArtworkFootColor(state.artworkUrl)
+    val inkSource = accent
+    val pageColor = footToneFor(heroFoot ?: accent, mix = 0.5f, lift = false)
+    val catalogueInk: Color? = null
     val baseInk = dev.lelonio.square.ui.theme.inkOn(pageColor)
     // What the glass carries, which is not what the page carries.
     //
@@ -595,11 +549,7 @@ fun PlaylistScreen(
     // A moving portrait takes the header the moving covers have, three by
     // four, whatever the still's own shape: a square one ended halfway down
     // the header on its own dark foot, a black line across the page.
-    val shownAspect = when {
-        state.motionUrl != null -> 3f / 4f
-        state.heroUrl != null -> state.heroAspect
-        else -> 1f
-    }
+    val shownAspect = 1f
     val artHeight = shownAspect
         ?.let { (screenWidth / it).coerceIn(200.dp, heroHeight) }
         ?: heroHeight
@@ -666,23 +616,13 @@ fun PlaylistScreen(
             // middle of a coloured field is the older design, and the reference
             // only still uses it for the records nobody made a picture for.
             HeroArt(
-                // Nothing at all while the other catalogue is still being
-                // asked: this page is about to have a different photograph, and
-                // opening on Spotify's only to replace it a second later is the
-                // swap the reader sees. The wait is capped in the view model.
-                artworkUrl = (state.heroUrl ?: state.coverUrl ?: state.artworkUrl)
-                    .takeIf { state.heroUrl != null || !state.heroPending },
-                // Played over the still where the record has one; see
-                // MotionCover. Offline it is left alone: a header that streams
-                // video is the last thing a page with no network should try.
-                motionUrl = state.motionUrl.takeIf { !offline },
+                artworkUrl = state.artworkUrl,
                 name = state.name,
                 pageColor = pageColor,
                 heroPx = heroPx,
                 collapsedPx = collapsedPx,
                 collapse = collapseFraction,
                 imageAspect = shownAspect,
-                pending = state.heroPending,
             )
         }
 
@@ -701,7 +641,6 @@ fun PlaylistScreen(
             ArtistHeader(
                 ink = pageInk,
                 name = state.name,
-                logoUrl = state.logoUrl,
                 following = state.following,
                 onToggleFollow = onToggleFollow,
                 infoOpen = infoOpen,
@@ -2021,15 +1960,13 @@ private fun CollapsedBar(
 @Composable
 private fun HeroArt(
     artworkUrl: String?,
-    motionUrl: String?,
     name: String,
     pageColor: Color,
     heroPx: Int,
     collapsedPx: Int,
     collapse: () -> Float,
-    /** The picture's own proportions, where the catalogue gave them. */
+    /** The picture's own proportions, where known. */
     imageAspect: Float? = null,
-    pending: Boolean = false,
 ) {
     // The picture and its fade are the same everywhere the app shows a cover
     // large — here and in the player; see HeroBackdrop. What belongs to this
@@ -2038,9 +1975,7 @@ private fun HeroArt(
         artworkUrl = artworkUrl,
         title = name,
         pageColor = pageColor,
-        motionUrl = motionUrl,
         imageAspect = imageAspect,
-        pending = pending,
         // Measured against the reference rather than chosen.
         //
         // Ours was flat page colour by 38% of the way down the screen; theirs
@@ -2088,8 +2023,6 @@ private fun ArtistHeader(
     /** White with the page's colour in it; see where it is worked out. */
     ink: Color,
     name: String,
-    /** Their name as Apple draws it; null falls back to setting it in type. */
-    logoUrl: String?,
     /** Null until Spotify has answered; the star waits rather than guessing. */
     following: Boolean?,
     onToggleFollow: () -> Unit,
@@ -2139,75 +2072,58 @@ private fun ArtistHeader(
             // client can reproduce; what carries across is the weight and the
             // width — the name is the picture's caption and the page's title at
             // once, so it is sized to fill the frame rather than to a style.
-            if (logoUrl != null) {
-                // The name as their own artwork, which is what the reference
-                // puts here — a face chosen for that artist and set once, not a
-                // system font pretending to be one.
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(logoUrl)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth(0.82f)
-                        .heightIn(max = LOGO_HEIGHT),
-                )
-            } else {
-                val appContext = LocalContext.current.applicationContext
-                val serif by remember(appContext) {
-                    (appContext as dev.lelonio.square.SquareApplication).preferences.serifArtistNames
-                }.collectAsStateWithLifecycle()
-                // Larger in the serif: the face is narrow and light, and at
-                // the sans's size it reads a step smaller.
-                val scale = if (serif) 1.18f else 1f
-                Text(
-                    // As the artist spells it. Setting it in capitals was an
-                    // imitation of the drawn names the catalogue supplies for
-                    // the artists that have one — but those are lettering
-                    // somebody designed, and a system font shouted in capitals
-                    // is not the same thing: it is the same font, louder, and it
-                    // loses the spelling the artist chose.
-                    text = name,
-                    style = MaterialTheme.typography.displaySmall.copy(
-                        // A serif set for the page, as a magazine sets a name
-                        // across a portrait; see InstrumentSerif. The app's own
-                        // face when the listener turned it off in Settings.
-                        fontFamily = if (serif) {
-                            dev.lelonio.square.ui.theme.InstrumentSerif
+            val appContext = LocalContext.current.applicationContext
+            val serif by remember(appContext) {
+                (appContext as dev.lelonio.square.SquareApplication).preferences.serifArtistNames
+            }.collectAsStateWithLifecycle()
+            // Larger in the serif: the face is narrow and light, and at
+            // the sans's size it reads a step smaller.
+            val scale = if (serif) 1.18f else 1f
+            Text(
+                // As the artist spells it. Setting it in capitals was an
+                // imitation of the drawn names the catalogue supplies for
+                // the artists that have one — but those are lettering
+                // somebody designed, and a system font shouted in capitals
+                // is not the same thing: it is the same font, louder, and it
+                // loses the spelling the artist chose.
+                text = name,
+                style = MaterialTheme.typography.displaySmall.copy(
+                    // A serif set for the page, as a magazine sets a name
+                    // across a portrait; see InstrumentSerif. The app's own
+                    // face when the listener turned it off in Settings.
+                    fontFamily = if (serif) {
+                        dev.lelonio.square.ui.theme.InstrumentSerif
+                    } else {
+                        MaterialTheme.typography.displaySmall.fontFamily
+                    },
+                    fontSize = nameSize(name) * scale,
+                    lineHeight = nameSize(name) * scale,
+                    // The photo behind it is somebody's face and cannot be
+                    // relied on for contrast. A soft shadow costs nothing
+                    // and keeps the name readable over a white shirt.
+                    // Cast the other way on a light page, where a black
+                    // shadow under dark letters is a smudge and what the
+                    // name needs is a halo.
+                    shadow = Shadow(
+                        if (ink.luminance() > 0.5f) {
+                            Color.Black.copy(alpha = 0.5f)
                         } else {
-                            MaterialTheme.typography.displaySmall.fontFamily
+                            Color.White.copy(alpha = 0.75f)
                         },
-                        fontSize = nameSize(name) * scale,
-                        lineHeight = nameSize(name) * scale,
-                        // The photo behind it is somebody's face and cannot be
-                        // relied on for contrast. A soft shadow costs nothing
-                        // and keeps the name readable over a white shirt.
-                        // Cast the other way on a light page, where a black
-                        // shadow under dark letters is a smudge and what the
-                        // name needs is a halo.
-                        shadow = Shadow(
-                            if (ink.luminance() > 0.5f) {
-                                Color.Black.copy(alpha = 0.5f)
-                            } else {
-                                Color.White.copy(alpha = 0.75f)
-                            },
-                            Offset(0f, 2f),
-                            18f,
-                        ),
+                        Offset(0f, 2f),
+                        18f,
                     ),
-                    fontWeight = FontWeight.Normal,
-                    // The name sits partly on the photograph and partly on the
-                    // page, so it takes the page's ink rather than a fixed
-                    // white: on a light page a white name over a pale ground is
-                    // not a name.
-                    color = ink,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+                ),
+                fontWeight = FontWeight.Normal,
+                // The name sits partly on the photograph and partly on the
+                // page, so it takes the page's ink rather than a fixed
+                // white: on a light page a white name over a pale ground is
+                // not a name.
+                color = ink,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
 
             Row(
                 Modifier.padding(top = 20.dp),
@@ -3432,25 +3348,14 @@ private fun MixPlayButton(onPlay: () -> Unit, backdrop: Backdrop, ink: Color, un
  */
 fun CatalogTrack.openLink(): String {
     val id = uri.substringAfterLast(':')
-    return if (uri.startsWith("ytmusic:")) {
-        "https://music.youtube.com/watch?v=$id"
-    } else {
-        "https://open.spotify.com/track/$id"
-    }
+    return "https://open.spotify.com/track/$id"
 }
 
 /**
  * The web address for a page: a playlist, an album, an artist.
- *
- * The same shape as a track's, and told apart the same way — a `ytmusic:` uri
- * belongs to one service and a `spotify:` one to the other, and a link handed to
- * the wrong service points at nothing.
  */
 fun openLinkOf(uri: String): String {
     val id = uri.substringAfterLast(':')
-    if (uri.startsWith("ytmusic:")) {
-        return "https://music.youtube.com/playlist?list=$id"
-    }
     val kind = uri.split(':').getOrNull(1) ?: "playlist"
     return "https://open.spotify.com/$kind/$id"
 }

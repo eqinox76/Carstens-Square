@@ -31,15 +31,6 @@ enum class GlassProfile(
     @StringRes val label: Int,
     @StringRes val note: Int,
 ) {
-    /**
-     * No capture at all: a tinted film over the content, and nothing sampled.
-     *
-     * Not a degraded blur — a different material, and the one this app already
-     * falls back to on phones that cannot run the shaders. Costs about as much
-     * as drawing a rectangle, because that is what it is.
-     */
-    Performance("performance", R.string.glass_performance, R.string.glass_performance_note),
-
     /** The app's own look: what everything here was designed against. */
     Balanced("balanced", R.string.glass_balanced, R.string.glass_balanced_note),
 
@@ -53,11 +44,6 @@ enum class GlassProfile(
 
     /** The material this profile means, before any of the sliders. */
     fun config(): GlassEffectConfig = when (this) {
-        Performance -> GlassEffectConfig(
-            style = GlassStyle.TRANSPARENT,
-            surfaceOpacity = 0.55f,
-        )
-
         Balanced -> GlassEffectConfig()
 
         Quality -> GlassEffectConfig(
@@ -159,7 +145,6 @@ class GlassStore(private val context: Context) {
 
     /** The accent's hue, or null where the phone has no accent to give. */
     private fun systemHue(): Float? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         return runCatching {
             val argb = context.applicationContext.getColor(android.R.color.system_accent1_400)
             val hsv = FloatArray(3)
@@ -250,16 +235,7 @@ class GlassStore(private val context: Context) {
         )
     }
 
-    private fun defaultProfile(context: Context): GlassProfile {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val isLowRam = am?.isLowRamDevice == true
-        val isOldAndroid = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
-        return if (isLowRam || isOldAndroid) {
-            GlassProfile.Performance
-        } else {
-            GlassProfile.Balanced
-        }
-    }
+    private fun defaultProfile(context: Context): GlassProfile = GlassProfile.Balanced
 
     private companion object {
         const val FILE_NAME = "square_glass"

@@ -321,7 +321,8 @@ class SpotifyBackend(private val container: SquareApplication) : MusicBackend {
                     .build()
                 val upload = container.sharedHttpClient.newCall(request).execute().use { response ->
                     check(response.isSuccessful) { "image upload answered ${response.code}" }
-                    org.json.JSONObject(response.body.string()).getString("uploadToken")
+                    val raw = response.body?.string() ?: error("empty upload response")
+                    org.json.JSONObject(raw).getString("uploadToken")
                 }
                 NativeBridge.setPlaylistCover(uri, upload)
             }.onFailure { android.util.Log.w("SpotifyBackend", "cover not set here: $it") }.isSuccess
@@ -436,7 +437,6 @@ class SpotifyBackend(private val container: SquareApplication) : MusicBackend {
             host.context,
             host.looper,
             queue,
-            audioOutput::setSpeedAndPitch,
             audioOutput::fadeOutThen,
             audioOutput::fadeIn,
             dissolves = {
@@ -444,7 +444,6 @@ class SpotifyBackend(private val container: SquareApplication) : MusicBackend {
                     ?.preferences?.skipFadeMs()?.let { it > 0 } ?: false
             },
             audioOutput::setPlaybackActive,
-            audioOutput::duckReverb,
         )
     }
 

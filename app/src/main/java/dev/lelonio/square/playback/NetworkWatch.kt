@@ -291,6 +291,6 @@ class NetworkWatch(context: Context, private val scope: CoroutineScope) {
         /** How often mobile data that stopped answering is tried again. */
         const val PROBE_RETRY_MS = 10_000L
 
-        val PROBE_HOSTS = listOf("apresolve.spotify.com", "music.youtube.com")
+        val PROBE_HOSTS = listOf("apresolve.spotify.com")
     }
 }

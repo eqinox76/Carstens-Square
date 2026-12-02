@@ -155,18 +155,8 @@ fun LibraryScreen(
     podcasts: List<CatalogPlaylist> = emptyList(),
     /** Tries the servers again from the offline banner; null hides the button. */
     onRetryOnline: (suspend () -> Boolean)? = null,
-    /**
-     * Suggest signing in to the source's account: the library is the page an
-     * account fills, so it is the first place its absence shows.
-     */
-    signInHint: Boolean = false,
-    onSignIn: () -> Unit = {},
-    /** Signed out of Spotify: the other source, and the settings; see SignedOutOptions. */
-    onUseYouTube: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     listeningEvents: List<dev.lelonio.square.data.ListeningEvent>? = null,
-    /** Whether those were played from Spotify, rather than YouTube Music. */
-    listeningFromSpotify: Boolean = true,
     backdrop: Backdrop,
 ) {
     when (state) {
@@ -184,7 +174,7 @@ fun LibraryScreen(
                 modifier = Modifier.padding(horizontal = 40.dp),
             )
             GlassAction(stringResource(R.string.log_in_with_spotify), backdrop, onLogIn)
-            dev.lelonio.square.ui.components.SignedOutOptions(onUseYouTube, onOpenSettings)
+            dev.lelonio.square.ui.components.SignedOutOptions(onOpenSettings)
         }
 
         MainViewModel.UiState.Connecting,
@@ -307,7 +297,6 @@ fun LibraryScreen(
             if (showRecap) {
                 MonthlyListeningPage(
                     events = listeningEvents.orEmpty(),
-                    fromSpotify = listeningFromSpotify,
                     backdrop = backdrop,
                     contentPadding = contentPadding,
                     onBack = { recapOpen = false },
@@ -407,12 +396,6 @@ fun LibraryScreen(
                             dev.lelonio.square.ui.components.OfflineNotice(onRetry = onRetryOnline)
                         }
 
-                        if (signInHint) {
-                            item(span = { GridItemSpan(maxLineSpan) }, key = "sign-in") {
-                                dev.lelonio.square.ui.components.SignInHint(onSignIn = onSignIn)
-                            }
-                        }
-
                         if (artists.isNotEmpty() && filter == Filter.ALL) {
                             item(span = { GridItemSpan(maxLineSpan) }, key = "artists") {
                                 ArtistShelf(artists, onOpenArtist)
@@ -461,15 +444,6 @@ fun LibraryScreen(
 
                         item(key = "offline") {
                             dev.lelonio.square.ui.components.OfflineNotice(onRetry = onRetryOnline)
-                        }
-
-                        if (signInHint) {
-                            item(key = "sign-in") {
-                                dev.lelonio.square.ui.components.SignInHint(
-                                    onSignIn = onSignIn,
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-                                )
-                            }
                         }
 
                         if (artists.isNotEmpty() && filter == Filter.ALL) {

@@ -90,14 +90,7 @@ class MediaBrowseTree(
 
     private val app = context.applicationContext as SquareApplication
 
-    /**
-     * Resources read in the app's own language.
-     *
-     * A service is not re-created when the language changes and below Android 13
-     * its configuration is the phone's, not the app's — the same reason the
-     * engine asks [SquareApplication.language] rather than its own resources.
-     */
-    private val strings: Context = app.language.wrap(app)
+    private val strings: Context = app
 
     /** Track lists already resolved, keyed by the node they were listed under. */
     private val trackCache = mutableMapOf<String, List<CatalogTrack>>()
@@ -193,14 +186,7 @@ class MediaBrowseTree(
         return if (likeable(currentUri)) ImmutableList.of(shuffle, heart, radio) else ImmutableList.of(shuffle, radio)
     }
 
-    /**
-     * Whether the song can be liked from here: any Spotify track, and a YouTube
-     * Music one when an account is signed in to keep it in.
-     */
-    private fun likeable(uri: String?): Boolean = uri != null && (
-        uri.startsWith("spotify:track:") ||
-            (uri.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.TRACK_PREFIX) && app.youtubeAccount.isSignedIn)
-        )
+    private fun likeable(uri: String?): Boolean = uri != null && uri.startsWith("spotify:track:")
 
     override fun onConnect(
         session: MediaSession,
@@ -287,7 +273,6 @@ class MediaBrowseTree(
         val player = session.player
         val uri = player.currentMediaItem?.mediaId ?: return
         if (!likeable(uri)) return
-        val youtube = uri.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.TRACK_PREFIX)
 
         val nowLiked = app.likedStore.toggle(uri)
         val id = uri.substringAfterLast(':')
@@ -306,15 +291,7 @@ class MediaBrowseTree(
 
         scope.launch {
             val callResult = runCatching {
-                // YouTube Music keeps liked songs as a list of its own, and
-                // liking is adding to it, as the app's own plus does.
-                if (youtube) {
-                    val liked = dev.lelonio.square.backend.youtube.YouTubeBackend.LIKED_MUSIC_URI
-                    if (nowLiked) app.youtubeBackend.addToPlaylist(liked, uri)
-                    else app.youtubeBackend.removeFromPlaylist(liked, uri)
-                } else {
-                    app.spotifyLibrary.set("spotify:track:$id", keep = nowLiked)
-                }
+                app.spotifyLibrary.set("spotify:track:$id", keep = nowLiked)
             }
             callResult.onSuccess {
                 android.util.Log.i(TAG, "toggleLike remote sync OK for $id (nowLiked=$nowLiked)")
@@ -350,7 +327,6 @@ class MediaBrowseTree(
                 } else {
                     app.downloads.removeLiked(uri)
                     app.downloads.pruneOrphans().forEach { orphanUri ->
-                        runCatching { dev.lelonio.square.download.YouTubeDownloads.forget(app, orphanUri) }
                         dev.lelonio.square.download.DownloadExtras.forget(orphanUri)
                     }
                 }
@@ -368,14 +344,12 @@ class MediaBrowseTree(
     private fun startRadio(session: MediaSession) {
         val player = session.player
         val uri = player.currentMediaItem?.mediaId ?: return
-        val youtube = uri.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.TRACK_PREFIX) ||
-            uri.startsWith(dev.lelonio.square.backend.youtube.YouTubeBackend.VIDEO_PREFIX)
-        if (!uri.startsWith("spotify:track:") && !youtube) return
+        if (!uri.startsWith("spotify:track:")) return
 
         scope.launch {
             val station = "spotify:station:track:${uri.substringAfterLast(':')}"
             val tracks = runCatching {
-                if (youtube) app.youtubeBackend.radio(uri) else Catalog.tracks(Catalog.contextTrackUris(station))
+                Catalog.tracks(Catalog.contextTrackUris(station))
             }
                 .onFailure { android.util.Log.w(TAG, "no station for $uri: $it") }
                 .getOrDefault(emptyList())

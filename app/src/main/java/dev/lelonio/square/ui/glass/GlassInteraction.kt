@@ -411,7 +411,7 @@ class GlassPressState internal constructor(
                 android.graphics.Shader.TileMode.CLAMP,
             )
             paint.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD)
-            if (blurSigmaDp > 0f && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            if (blurSigmaDp > 0f) {
                 paint.maskFilter = android.graphics.BlurMaskFilter(
                     dev.lelonio.square.ui.glass.morph.blurRadiusForSigma(blurSigmaDp * density),
                     android.graphics.BlurMaskFilter.Blur.NORMAL,

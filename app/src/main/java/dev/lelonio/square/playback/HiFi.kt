@@ -43,7 +43,6 @@ object HiFi {
 
     /** The encoding to write a stream of this rate and channel count in. */
     fun encodingFor(sampleRate: Int, channels: Int): Int {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return AudioFormat.ENCODING_PCM_FLOAT
         val context = app ?: return AudioFormat.ENCODING_PCM_FLOAT
         val audio = context.getSystemService(AudioManager::class.java) ?: return AudioFormat.ENCODING_PCM_FLOAT
         val dac = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
@@ -84,7 +83,6 @@ object HiFi {
     fun release() {
         val (device, _) = chosen ?: return
         chosen = null
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
         val audio = app?.getSystemService(AudioManager::class.java) ?: return
         val dac = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == device } ?: return
         runCatching { audio.clearPreferredMixerAttributes(media, dac) }

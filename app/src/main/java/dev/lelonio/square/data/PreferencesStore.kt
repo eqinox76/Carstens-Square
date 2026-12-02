@@ -142,25 +142,6 @@ class PreferencesStore(context: Context) {
         prefs.edit().putString(KEY_LYRICS_STYLE, value.name).apply()
     }
 
-    /** How YouTube Music's sound is chosen; see [youtubeQuality]. */
-    enum class YouTubeQuality { AUTO, HIGH, LOW }
-
-    private val _youtubeQuality = MutableStateFlow(
-        YouTubeQuality.entries.firstOrNull { it.name == prefs.getString(KEY_YOUTUBE_QUALITY, null) } ?: YouTubeQuality.AUTO,
-    )
-
-    /**
-     * The stream YouTube Music plays from: the highest rate, the lowest, or
-     * the highest on Wi-Fi and the lowest on a metered connection. Read when a
-     * track is resolved, so a change applies from the next one.
-     */
-    val youtubeQuality: StateFlow<YouTubeQuality> = _youtubeQuality.asStateFlow()
-
-    fun setYoutubeQuality(value: YouTubeQuality) {
-        _youtubeQuality.value = value
-        prefs.edit().putString(KEY_YOUTUBE_QUALITY, value.name).apply()
-    }
-
     private val _systemFont = MutableStateFlow(prefs.getBoolean(KEY_SYSTEM_FONT, false))
 
     /**
@@ -262,26 +243,6 @@ class PreferencesStore(context: Context) {
         }.apply()
     }
 
-    /** Where the moving covers come from; see [animatedCoverSource]. */
-    enum class CoverSource { SPOTIFY, APPLE_MUSIC }
-
-    private val _animatedCoverSource = MutableStateFlow(
-        CoverSource.entries.firstOrNull { it.name == prefs.getString(KEY_COVER_SOURCE, null) } ?: CoverSource.SPOTIFY,
-    )
-
-    /**
-     * Which catalogue's moving covers are shown: Spotify's Canvas clips or
-     * Apple Music's animated artwork. One or the other, so turning Canvas
-     * off no longer left some records moving anyway, as Apple's motion did
-     * whenever there was no clip.
-     */
-    val animatedCoverSource: StateFlow<CoverSource> = _animatedCoverSource.asStateFlow()
-
-    fun setAnimatedCoverSource(value: CoverSource) {
-        _animatedCoverSource.value = value
-        prefs.edit().putString(KEY_COVER_SOURCE, value.name).apply()
-    }
-
     private val _keepPlayingOnClose = MutableStateFlow(prefs.getBoolean(KEY_KEEP_PLAYING, false))
 
     /**
@@ -330,20 +291,6 @@ class PreferencesStore(context: Context) {
     fun setPauseForOtherApps(value: Boolean) {
         _pauseForOtherApps.value = value
         prefs.edit().putBoolean(KEY_PAUSE_FOR_OTHER_APPS, value).apply()
-    }
-
-    private val _sponsorBlock = MutableStateFlow(prefs.getBoolean(KEY_SPONSOR_BLOCK, true))
-
-    /**
-     * Whether the non-music parts of a YouTube track are skipped; see
-     * SponsorBlock. On to begin with: nobody opens a music app for the sketch
-     * at the start of a music video.
-     */
-    val sponsorBlock: StateFlow<Boolean> = _sponsorBlock.asStateFlow()
-
-    fun setSponsorBlock(value: Boolean) {
-        _sponsorBlock.value = value
-        prefs.edit().putBoolean(KEY_SPONSOR_BLOCK, value).apply()
     }
 
     private val _autoplayInfinite = MutableStateFlow(prefs.getBoolean(KEY_AUTOPLAY_INFINITE, false))
@@ -419,41 +366,8 @@ class PreferencesStore(context: Context) {
         prefs.edit().putBoolean(KEY_PLAYER_OPEN, value).apply()
     }
 
-    private val _backend = MutableStateFlow(
-        runCatching { dev.lelonio.square.backend.BackendId.valueOf(prefs.getString(KEY_BACKEND, null) ?: "") }
-            .getOrDefault(dev.lelonio.square.backend.BackendId.SPOTIFY),
-    )
-
-    /** Which [dev.lelonio.square.backend.MusicBackend] the app plays through. */
-    val backend: StateFlow<dev.lelonio.square.backend.BackendId> = _backend.asStateFlow()
-
-    fun setBackend(value: dev.lelonio.square.backend.BackendId) {
-        _backend.value = value
-        _backendChosen.value = true
-        prefs.edit().putString(KEY_BACKEND, value.name).apply()
-    }
-
-    private val _backendChosen = MutableStateFlow(prefs.contains(KEY_BACKEND))
-
-    /**
-     * Whether the user has ever picked a source.
-     *
-     * Separate from [backend] having a value: that one defaults to Spotify so
-     * the rest of the app never has to handle "none", while this stays false
-     * until the choice was actually made. It is what puts the picker in front
-     * of a fresh install — and only once.
-     */
-    val backendChosen: StateFlow<Boolean> = _backendChosen.asStateFlow()
-
-    /** When GitHub was last asked about a newer release. See [UpdateChecker]. */
     /**
      * The account's name and picture, as they were last read.
-     *
-     * Kept because they are the one part of the library that has nothing to do
-     * with the network and was being fetched anyway: offline the header used to
-     * go blank, which reads as being signed out of an app that is doing exactly
-     * what it was asked to. The picture is a URL, and the copy of it saved
-     * beside the downloads is what Artwork actually draws; see DownloadExtras.
      */
     fun profile(): Pair<String, String?> =
         prefs.getString(KEY_PROFILE_NAME, null).orEmpty() to prefs.getString(KEY_PROFILE_ART, null)
@@ -484,10 +398,8 @@ class PreferencesStore(context: Context) {
         const val KEY_DEVICE_ID = "device_id"
         const val KEY_ONBOARDED = "onboarded"
         const val KEY_CANVAS = "canvas_enabled"
-        const val KEY_COVER_SOURCE = "animated_cover_source"
         const val KEY_SYSTEM_FONT = "system_font"
         const val KEY_THEME_MODE = "theme_mode"
-        const val KEY_YOUTUBE_QUALITY = "youtube_quality"
         const val KEY_LYRICS_STYLE = "lyrics_style"
         const val KEY_PURE_BLACK = "pure_black"
         const val KEY_SERIF_ARTIST_NAMES = "serif_artist_names"
@@ -498,13 +410,11 @@ class PreferencesStore(context: Context) {
         const val KEY_KEEP_PLAYING = "keep_playing_on_close"
         const val KEY_PAUSE_FOR_OTHER_APPS = "pause_for_other_apps"
         const val KEY_NORMALISATION_DB = "normalisation_db"
-        const val KEY_SPONSOR_BLOCK = "sponsor_block"
         const val KEY_AUTOPLAY_INFINITE = "autoplay_infinite"
         const val KEY_SPOTIFY_DJ = "spotify_dj"
         const val KEY_TRIM_SILENCE = "trim_silence"
         const val KEY_SKIP_FADE = "skip_fade"
         const val KEY_PLAYER_OPEN = "player_open"
-        const val KEY_BACKEND = "backend"
         const val KEY_PROFILE_NAME = "profile_name"
         const val KEY_PROFILE_ART = "profile_art"
         const val KEY_USER_COUNTRY = "user_country"

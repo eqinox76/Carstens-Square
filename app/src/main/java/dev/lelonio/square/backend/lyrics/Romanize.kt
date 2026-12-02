@@ -1,6 +1,6 @@
 package dev.lelonio.square.backend.lyrics
 
-import android.os.Build
+import android.icu.text.Transliterator
 
 /**
  * A song's lines in Latin letters: pinyin for Chinese, the romanised Korean,
@@ -10,13 +10,12 @@ import android.os.Build
  * what it means.
  *
  * Done on the phone with the platform's own ICU, so it needs no network and
- * answers at once. ICU's transliterator is in Android from 10 up; below that
- * the switch is not offered.
+ * answers at once.
  */
 object Romanize {
 
     /** Whether this phone can do it at all. */
-    val available: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+    val available: Boolean = true
 
     /** Whether any of these lines is in a script other than Latin. */
     fun wanted(lines: List<String>): Boolean = lines.any { line -> line.any(::foreign) }
@@ -26,8 +25,7 @@ object Romanize {
      * with nothing to spell out is empty rather than a copy of itself.
      */
     fun lines(texts: List<String>): List<String> {
-        if (!available) return texts.map { "" }
-        val transliterator = android.icu.text.Transliterator.getInstance(schemeFor(texts))
+        val transliterator = Transliterator.getInstance(schemeFor(texts))
         return texts.map { line ->
             if (line.none(::foreign)) {
                 ""

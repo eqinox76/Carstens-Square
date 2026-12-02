@@ -63,9 +63,7 @@ import androidx.compose.ui.unit.lerp
 import dev.lelonio.square.ui.glass.backdrop.Backdrop
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
-import com.adamglin.phosphoricons.regular.ArrowsLeftRight
 import com.adamglin.phosphoricons.regular.SpotifyLogo
-import com.adamglin.phosphoricons.regular.YoutubeLogo
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.platform.LocalConfiguration
@@ -150,29 +148,8 @@ fun HomeScreen(
     onOpenFriends: () -> Unit = {},
     /** The layer the glass on this page refracts; see the note in SquareApp. */
     backdrop: Backdrop,
-    /**
-     * True when the active source is YouTube Music.
-     *
-     * [state] describes the *Spotify* session, so on YouTube it is permanently
-     * `LoggedOut` and this page would offer a login for an account the user
-     * chose not to use. There is no account to log into here, so the page shows
-     * what it genuinely has instead.
-     */
-    youtubeMode: Boolean = false,
     /** Tries the servers again from the offline banner; null hides the button. */
     onRetryOnline: (suspend () -> Boolean)? = null,
-    youtubeHome: MainViewModel.YouTubeHomeState = MainViewModel.YouTubeHomeState(),
-    onPlayTrending: (List<CatalogTrack>, Int) -> Unit = { _, _ -> },
-    /** One of YouTube's own filters above the page, or null to clear it. */
-    onPickYouTubeChip: (dev.lelonio.square.backend.HomeChip?) -> Unit = {},
-    /** Called from the bottom of the page: the next shelves, if there are any. */
-    onLoadMoreYouTube: () -> Unit = {},
-    /** Whether a Google account is signed in; the page suggests one otherwise. */
-    youtubeSignedIn: Boolean = true,
-    onYouTubeSignIn: () -> Unit = {},
-    /** Signed out of Spotify: play from the other source instead. */
-    onUseYouTube: () -> Unit = {},
-    onSwitchSource: () -> Unit = {},
     /**
      * Spotify's own personalised shelves, empty when the gateway said nothing.
      *
@@ -190,30 +167,6 @@ fun HomeScreen(
     /** An episode tile: played, not opened. */
     onPlayEpisode: (CatalogPlaylist, String) -> Unit = { _, _ -> },
 ) {
-    if (youtubeMode) {
-        YouTubeHome(
-            contentPadding = contentPadding,
-            home = youtubeHome,
-            recent = recent,
-            // Nobody's name while signed out: the library's answer outlived a
-            // sign-out, and the header went on naming an account the app was
-            // no longer in.
-            accountName = (state as? MainViewModel.UiState.Ready)?.displayName.orEmpty()
-                .takeIf { youtubeSignedIn }.orEmpty(),
-            backdrop = backdrop,
-            onPlayRecent = onPlayRecent,
-            onPlayTrending = onPlayTrending,
-            onOpenPlaylist = onOpenPlaylist,
-            onOpenSettings = onOpenSettings,
-            onSwitchSource = onSwitchSource,
-            onPickChip = onPickYouTubeChip,
-            onLoadMore = onLoadMoreYouTube,
-            signedIn = youtubeSignedIn,
-            onSignIn = onYouTubeSignIn,
-        )
-        return
-    }
-
     when (state) {
         MainViewModel.UiState.LoggedOut -> Centered {
             AppGlyph(64.dp)
@@ -226,7 +179,7 @@ fun HomeScreen(
                 modifier = Modifier.padding(horizontal = 40.dp),
             )
             GlassAction(stringResource(R.string.log_in_with_spotify), backdrop, onLogIn)
-            dev.lelonio.square.ui.components.SignedOutOptions(onUseYouTube, onOpenSettings)
+            dev.lelonio.square.ui.components.SignedOutOptions(onOpenSettings)
         }
 
         MainViewModel.UiState.Connecting,
@@ -323,7 +276,6 @@ fun HomeScreen(
                     avatarUrl = state.avatarUrl,
                     service = R.string.backend_spotify,
                     serviceIcon = PhosphorIcons.Regular.SpotifyLogo,
-                    onSwitchSource = onSwitchSource,
                     collapse = { collapse },
                     // The chip that is lit is the one that was tapped. It used
                     // to follow whichever section the scroll had reached, which
@@ -627,7 +579,6 @@ private fun Header(
     @StringRes service: Int,
     /** Its mark, so the source is recognisable before the line is read. */
     serviceIcon: androidx.compose.ui.graphics.vector.ImageVector,
-    onSwitchSource: () -> Unit,
     /**
      * How far collapsed, as a lambda rather than a value.
      *
@@ -709,10 +660,6 @@ private fun Header(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .clickable(
-                            onClickLabel = stringResource(if (service == R.string.backend_spotify) R.string.backend_youtube else R.string.backend_spotify),
-                            onClick = onSwitchSource,
-                        )
                         .layout { measurable, constraints ->
                             val placeable = measurable.measure(constraints)
                             val height = ((1f - collapse()) * placeable.height).toInt()
@@ -742,12 +689,6 @@ private fun Header(
                         color = InkDim,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                    )
-                    Icon(
-                        PhosphorIcons.Regular.ArrowsLeftRight,
-                        contentDescription = null,
-                        tint = InkDim,
-                        modifier = Modifier.padding(start = 6.dp).size(14.dp),
                     )
                 }
                 // The app's own name, at the size the account name used to be.
@@ -1305,326 +1246,6 @@ private fun GlassAction(label: String, backdrop: Backdrop, onClick: () -> Unit) 
     ) {
         Text(label, style = MaterialTheme.typography.titleMedium, color = Ink)
     }
-}
-
-/**
- * The home page when the source is YouTube Music.
- *
- * Deliberately thin, and honestly so. Everything the Spotify home page is made
- * of — the playlists, the top artists, what the account played on other
- * devices — is an account's own data, and this backend is anonymous: there is
- * no account to have any of it. What does exist is what was played here, which
- * is kept on the device and works the same for both sources.
- *
- * So it shows that, and otherwise points at search rather than filling the
- * screen with rows invented to look busy.
- */
-@Composable
-private fun YouTubeHome(
-    contentPadding: PaddingValues,
-    home: MainViewModel.YouTubeHomeState,
-    recent: List<CatalogTrack>,
-    accountName: String,
-    backdrop: Backdrop,
-    onPlayRecent: (List<CatalogTrack>, Int) -> Unit,
-    onPlayTrending: (List<CatalogTrack>, Int) -> Unit,
-    onOpenPlaylist: (CatalogPlaylist) -> Unit,
-    onOpenSettings: () -> Unit,
-    onSwitchSource: () -> Unit,
-    onPickChip: (dev.lelonio.square.backend.HomeChip?) -> Unit,
-    onLoadMore: () -> Unit,
-    signedIn: Boolean,
-    onSignIn: () -> Unit,
-) {
-    val empty = home.rows.isEmpty() && recent.isEmpty()
-    if (empty) {
-        Box(Modifier.fillMaxSize()) {
-            Centered {
-                if (home.loading) {
-                    CircularProgressIndicator(color = Ink, strokeWidth = 2.dp)
-                } else {
-                    AppGlyph(64.dp)
-                    SquareWordmark(height = 28.dp)
-                    Text(
-                        stringResource(R.string.youtube_home_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = InkDim,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 40.dp),
-                    )
-                }
-            }
-            // Over the empty state rather than above it: the settings are the
-            // one thing still worth reaching from a page with nothing on it,
-            // and signing in is done from there.
-            YouTubeHeader(
-                accountName = accountName,
-                topPadding = contentPadding.calculateTopPadding(),
-                backdrop = backdrop,
-                // Nothing scrolls under it here, so it stays as it opens.
-                collapse = { 0f },
-                onOpenSettings = onOpenSettings,
-                onSwitchSource = onSwitchSource,
-            )
-        }
-        return
-    }
-
-    val listState = rememberLazyListState()
-    HoldAtTopUntilTouched(listState)
-    // The same collapse the Spotify page has, read the same way; see the note
-    // there. The header is a sibling of the list rather than its first item
-    // precisely so it can shrink while the list scrolls under it.
-    val collapse by remember {
-        derivedStateOf {
-            if (listState.firstVisibleItemIndex > 0) 1f
-            else (listState.firstVisibleItemScrollOffset / COLLAPSE_DISTANCE_PX)
-                .coerceIn(0f, 1f)
-        }
-    }
-
-    Column(Modifier.fillMaxSize()) {
-        YouTubeHeader(
-            accountName = accountName,
-            topPadding = contentPadding.calculateTopPadding(),
-            backdrop = backdrop,
-            collapse = { collapse },
-            onOpenSettings = onOpenSettings,
-            onSwitchSource = onSwitchSource,
-        )
-
-        LazyColumn(
-            // The same fade the Spotify list has: the rows dissolve into the
-            // header rather than ending against it. See the note there for why
-            // the mask needs a layer of its own.
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                .drawWithContent {
-                    drawContent()
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            FADE_FRACTION to Color.Black,
-                        ),
-                        blendMode = BlendMode.DstIn,
-                    )
-                },
-            state = listState,
-            // The header owns the top of the page; what is left is the room the
-            // player bar needs at the bottom.
-            contentPadding = PaddingValues(
-                bottom = contentPadding.calculateBottomPadding(),
-            ),
-        ) {
-        // First, above the page it would change: signed out, this is the
-        // country's home rather than the listener's.
-        if (!signedIn) {
-            item(key = "sign-in") {
-                dev.lelonio.square.ui.components.SignInHint(
-                    onSignIn = onSignIn,
-                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
-                )
-            }
-        }
-
-        // YouTube's own filters, where it sent any: each is a page in its own
-        // right rather than a sieve over this one.
-        if (home.chips.isNotEmpty()) {
-            item(key = "chips") {
-                ChipRow(
-                    chips = home.chips,
-                    selected = home.chip,
-                    backdrop = backdrop,
-                    onPick = onPickChip,
-                )
-            }
-        }
-
-        // Whatever shelves YouTube sent, in its own order and under its own
-        // titles. Not reshaped into a fixed set of rows: the page is different
-        // signed in and signed out, and it changes on its own besides.
-        home.rows.forEachIndexed { index, row ->
-            item(key = "head-$index-${row.title}") { Heading(row.title, row.strapline) }
-
-            if (row.tracks.isNotEmpty()) {
-                item(key = "tracks-$index-${row.title}") {
-                    // A shelf of songs long enough to be a list is drawn as
-                    // one: four rows deep, scrolling sideways a screen at a
-                    // time, which is what "quick picks" is in the app this
-                    // page is copying. A handful of songs stays a row of
-                    // tiles, because three of these stacked would be a
-                    // column with two holes in it.
-                    if (row.tracks.size >= QUICK_PICK_MINIMUM) {
-                        QuickPicks(row.tracks) { i -> onPlayTrending(row.tracks, i) }
-                    } else {
-                        TrackRow(row.tracks) { i -> onPlayTrending(row.tracks, i) }
-                    }
-                }
-            }
-
-            if (row.items.isNotEmpty()) {
-                item(key = "items-$index-${row.title}") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(top = 14.dp),
-                    ) {
-                        items(row.items, key = { it.uri }) { entry ->
-                            PlaylistTile(entry) { onOpenPlaylist(entry) }
-                        }
-                    }
-                }
-            }
-        }
-
-        // The end of the page, which is where the next one is asked for.
-        if (home.hasMore) {
-            item(key = "more") {
-                LaunchedEffect(home.rows.size) { onLoadMore() }
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 28.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(
-                        color = InkDim,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            }
-        }
-
-        // Last: the rows above change on their own, this one only changes
-        // because the user did something.
-        if (recent.isNotEmpty()) {
-            item(key = "recent-head") { Heading(stringResource(R.string.play_again)) }
-            item(key = "recent") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(top = 14.dp),
-                ) {
-                    itemsIndexed(recent, key = { _, track -> track.uri }) { index, track ->
-                        TrackTile(track) { onPlayRecent(recent, index) }
-                    }
-                }
-            }
-        }
-        }
-    }
-}
-
-/**
- * One of the other tabs, for a source that lays its own pages out.
- *
- * The rows as the service sent them, drawn the way its home page is: a long
- * shelf of songs as quick picks, a short one as tiles, and everything else as
- * covers to open. New and Radio are both this page; what differs is which rows
- * the source was asked for. See MusicBackend.newRows.
- */
-@Composable
-fun SourceRowsPage(
-    title: String,
-    rows: List<dev.lelonio.square.backend.HomeRow>,
-    loading: Boolean,
-    contentPadding: PaddingValues,
-    onPlay: (List<CatalogTrack>, Int) -> Unit,
-    onOpen: (CatalogPlaylist) -> Unit,
-) {
-    if (rows.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (loading) {
-                CircularProgressIndicator(color = Ink, strokeWidth = 2.dp)
-            } else {
-                Text(
-                    stringResource(R.string.nothing_here),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = InkDim,
-                )
-            }
-        }
-        return
-    }
-
-    LazyColumn(
-        contentPadding = PaddingValues(
-            top = contentPadding.calculateTopPadding() + 8.dp,
-            bottom = contentPadding.calculateBottomPadding() + 24.dp,
-        ),
-    ) {
-        item(key = "title") {
-            Text(
-                title,
-                style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 20.dp, top = 6.dp),
-            )
-        }
-
-        rows.forEachIndexed { index, row ->
-            item(key = "head-$index-${row.title}") { Heading(row.title, row.strapline) }
-            if (row.tracks.isNotEmpty()) {
-                item(key = "tracks-$index-${row.title}") {
-                    if (row.tracks.size >= QUICK_PICK_MINIMUM) {
-                        QuickPicks(row.tracks) { i -> onPlay(row.tracks, i) }
-                    } else {
-                        TrackRow(row.tracks) { i -> onPlay(row.tracks, i) }
-                    }
-                }
-            }
-            if (row.items.isNotEmpty()) {
-                item(key = "items-$index-${row.title}") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(top = 14.dp),
-                    ) {
-                        items(row.items, key = { it.uri }) { entry ->
-                            PlaylistTile(entry) { onOpen(entry) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * The YouTube page's header.
- *
- * Far plainer than [Header]: that one carries the feed's filter chips and a
- * collapse driven by the scroll, and neither has anything to act on here —
- * there are no feed sections to filter. What it must keep is the way into the
- * settings, because that is the only one there is; the app has no settings tab.
- */
-@Composable
-private fun YouTubeHeader(
-    accountName: String,
-    topPadding: Dp,
-    backdrop: Backdrop,
-    collapse: () -> Float,
-    onOpenSettings: () -> Unit,
-    onSwitchSource: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Header(
-        modifier = modifier,
-        name = accountName,
-        avatarUrl = null,
-        service = R.string.backend_youtube,
-        serviceIcon = PhosphorIcons.Regular.YoutubeLogo,
-        onSwitchSource = onSwitchSource,
-        collapse = collapse,
-        highlighted = Feed.entries.first(),
-        backdrop = backdrop,
-        topPadding = topPadding,
-        onFilter = {},
-        onOpenSettings = onOpenSettings,
-        showFilters = false,
-    )
 }
 
 @Composable

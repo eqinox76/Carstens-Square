@@ -151,7 +151,6 @@ object Report {
      * with Android's dump of every thread, which is the part worth reading.
      */
     private fun exits(context: Context): String {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return "Not kept before Android 11.\n"
         val manager = context.getSystemService(ActivityManager::class.java) ?: return "Unavailable.\n"
         val exits = runCatching {
             manager.getHistoricalProcessExitReasons(context.packageName, 0, EXITS_KEPT)

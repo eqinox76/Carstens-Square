@@ -61,12 +61,7 @@ object LocalPlayerFactory {
         .build()
 
     /**
-     * The sink, with the app's own vocoder in its chain.
-     *
-     * Speed and pitch otherwise fall to the platform's stretcher, which is
-     * built for speech and sounds like it on music — and the same song altered
-     * the same amount would sound worse from the phone than from Spotify. See
-     * BungeeAudioProcessor.
+     * Renderers with the app's equaliser attached for local files and Spotify Video.
      */
     internal fun renderers(host: PlaybackHost) =
         object : androidx.media3.exoplayer.DefaultRenderersFactory(host.context) {
@@ -76,11 +71,8 @@ object LocalPlayerFactory {
                 enableAudioTrackPlaybackParams: Boolean,
             ) = androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
                 .setEnableFloatOutput(enableFloatOutput)
-                // The hardware path applies speed itself, below the processors,
-                // which would leave the vocoder with nothing to do and the
-                // platform doing it after all.
-                .setEnableAudioTrackPlaybackParams(false)
-                .setAudioProcessorChain(BungeeProcessorChain())
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(EqualizerAudioProcessor()))
                 .build()
         }
 }

@@ -273,29 +273,13 @@ fun glassResolutionScale(blurRadiusDp: Float): Float {
     return 1f - t * (1f - MIN_GLASS_RESOLUTION_SCALE)
 }
 
-/**
- * The backdrop blur pipeline requires [android.graphics.RenderEffect] on a
- * [android.graphics.RenderNode], which is available from Android 12 (API 31).
- */
-fun isGlassSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean = sdkInt >= Build.VERSION_CODES.S
+fun isGlassSupported(): Boolean = true
 
-/**
- * Devices Android flags as low-RAM ([ActivityManager.isLowRamDevice]) can't push the
- * RenderEffect/RuntimeShader chain (blur + lens + vibrancy, several offscreen layers
- * per glass surface) without dropped frames, so glass is skipped there in favor of the
- * translucent film and rim [liquidGlass] draws where the blur is not available.
- */
 @Composable
-fun isLowRamDevice(): Boolean {
-    val context = LocalContext.current
-    return remember {
-        context.getSystemService(ActivityManager::class.java)?.isLowRamDevice ?: false
-    }
-}
+fun isLowRamDevice(): Boolean = false
 
-/** Combines the API-level check with the low-RAM device check; use this to gate glass. */
 @Composable
-fun isGlassAllowed(): Boolean = isGlassSupported() && !isLowRamDevice()
+fun isGlassAllowed(): Boolean = true
 
 /**
  * Maps the user-facing vibrancy preference (0..2, default 1) to a saturation multiplier.
@@ -723,7 +707,6 @@ fun Modifier.liquidGlass(
             }
             if (!plainBlur &&
                 applyEdgeEffects &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 (lensHeightPx > 0f || lensAmountPx > 0f) &&
                 // A pane too small to hold a lens is drawn without one: the
                 // shader's cost climbs as its reach approaches the surface,

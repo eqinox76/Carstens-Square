@@ -128,19 +128,6 @@ fun GlassPage(backdrop: Backdrop, contentPadding: PaddingValues, header: @Compos
     ) {
         header()
 
-        // Phones below Android 12 have no RenderEffect and so no blur at all:
-        // they already run the translucent film the fastest profile picks, and
-        // offering the other two would be offering something that cannot happen.
-        if (!isGlassSupported()) {
-            Text(
-                stringResource(R.string.glass_unsupported),
-                style = MaterialTheme.typography.bodySmall,
-                color = InkDim,
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-            )
-            return@Column
-        }
-
         GlassPreview(config = config, backdrop = backdrop)
 
         LazyColumn(
@@ -646,10 +633,8 @@ private fun TintRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val accent = Color(LocalContext.current.getColor(android.R.color.system_accent1_400))
-                Swatch(colour = accent, selected = fromSystem, onClick = onSystem)
-            }
+            val accent = Color(LocalContext.current.getColor(android.R.color.system_accent1_400))
+            Swatch(colour = accent, selected = fromSystem, onClick = onSystem)
             PRESET_HUES.forEach { preset ->
                 Swatch(
                     colour = Color(android.graphics.Color.HSVToColor(floatArrayOf(preset, 0.8f, 1f))),

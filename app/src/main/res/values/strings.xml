@@ -21,10 +21,8 @@
     <string name="clear">Clear</string>
     <string name="clear_history">Clear all</string>
     <string name="credits">Credits</string>
-    <string name="karaoke">Karaoke</string>
     <string name="translation">Translation</string>
     <string name="pronunciation">Pronunciation</string>
-    <string name="karaoke_on">Karaoke %d%%</string>
     <string name="pip_listen">Listen only</string>
     <string name="remove_from_queue">Remove from queue</string>
     <string name="credits_none">Nobody credited</string>
@@ -152,19 +150,13 @@
     <string name="queue_empty">The queue is empty</string>
     <string name="queue_history">Played</string>
     <string name="no_lyrics">No lyrics for this song</string>
-    <string name="speed">Speed</string>
-    <string name="pitch">Pitch</string>
-    <string name="reverb">Reverb</string>
     <string name="sleep_timer">Sleep timer</string>
     <string name="sleep_timer_minutes">%1$d min</string>
     <string name="sleep_timer_track_end">End of track</string>
     <string name="sleep_timer_left">Stops in %1$s</string>
     <string name="sleep_timer_track_end_active">Stops at the end of this track</string>
-    <string name="save_preset">Save preset</string>
-    <string name="delete_preset">Delete %1$s</string>
     <string name="shuffle_play">Shuffle</string>
     <string name="unnamed">Unnamed</string>
-    <string name="preset_original">Original</string>
 
     <!-- Search -->
     <string name="search_placeholder">Songs, artists, albums, playlists</string>
@@ -233,8 +225,6 @@
     <string name="web_api_expired_title">Session expired</string>
     <string name="web_api_expired_body">Sign in to your Spotify application again to bring search and the home page back.</string>
     <string name="web_api_expired_action">Sign in again</string>
-    <string name="youtube_expired_title">YouTube Music session expired</string>
-    <string name="youtube_expired_body">YouTube Music no longer accepts this sign-in. Pages still open without it; sign in again for your own home and library.</string>
     <string name="later">Later</string>
     <string name="needs_your_app">You need your own Spotify application: set it up in Search.</string>
 
@@ -276,9 +266,6 @@
 
     <!-- Auth -->
     <string name="browser_return">You can go back to the app.</string>
-    <string name="language">Language</string>
-    <string name="system_language">Phone language</string>
-    <string name="presets">PRESETS</string>
     <string name="check_for_updates">Check for updates</string>
     <string name="update_checking">Checking…</string>
     <string name="update_none">Up to date</string>
@@ -290,28 +277,9 @@
     <string name="update_needs_permission">Allow installing — tap</string>
     <string name="update_failed">Not now — tap to retry</string>
     <string name="quality">Audio quality</string>
-    <string name="backend">Source</string>
     <string name="backend_spotify">Spotify</string>
-    <string name="backend_youtube">YouTube Music</string>
-    <string name="backend_note">Spotify plays your own account: its library, its playlists, its devices. YouTube Music is anonymous here — search and playback work, an account library does not. Changing this restarts playback.</string>
-    <string name="backend_choice_title">Where do you want to listen from?</string>
-    <string name="backend_choice_subtitle">You can pick the other one later, in the settings.</string>
-    <string name="backend_choice_spotify_note">Your library, your playlists and your Connect devices.</string>
-    <string name="backend_choice_youtube_note">The whole catalogue and the music videos. Signed in with Google, your playlists, albums and followed artists come too.</string>
-    <string name="backend_choice_spotify_needs">Needs Spotify Premium and a few minutes of setup.</string>
-    <string name="backend_choice_youtube_needs">Google account optional: it plays without one.</string>
-    <string name="youtube_home_empty">Search for something to start listening. What you play shows up here.</string>
     <string name="trending_now">Trending now</string>
     <string name="popular_playlists">Popular playlists</string>
-    <string name="youtube_account">YouTube account</string>
-    <string name="youtube_sign_in">Sign in with Google</string>
-    <string name="use_youtube_music">Listen on YouTube Music instead</string>
-    <string name="youtube_sign_in_hint">Sign in with your Google account to bring in your library, your mixes and recommendations made for you.</string>
-    <string name="youtube_channel">Channel</string>
-    <string name="youtube_session_expired">Session expired</string>
-    <string name="youtube_sign_in_again">Sign in again</string>
-    <string name="youtube_sign_in_note">Optional. Search and playback work without it; signing in adds your own playlists.</string>
-    <string name="youtube_sign_out">Sign out</string>
     <string name="quality_auto">Automatic</string>
     <string name="quality_high">High</string>
     <string name="quality_medium">Medium</string>
@@ -354,19 +322,16 @@
     <string name="settings_group_sound_summary">Source, quality and effects</string>
     <string name="settings_group_listening_summary">Crossfade, autoplay and closing the app</string>
     <string name="settings_group_lyrics_summary">Preferred source and Spicy Lyrics</string>
-    <string name="settings_group_covers_summary">Animated covers and where they come from</string>
+    <string name="settings_group_covers_summary">Canvas clips in the player</string>
     <string name="settings_group_setup_summary">Web API and the setup guide</string>
     <string name="settings_group_downloads_summary">How songs are downloaded</string>
     <string name="settings_group_cleanup_summary">Clear saved lists and temporary files</string>
-    <string name="settings_group_language_summary">The language the app speaks</string>
     <string name="settings_group_appearance_summary">Bar and font</string>
     <string name="settings_group_system_summary">Permissions, battery and links</string>
     <string name="settings_group_about_summary">Licences and reports</string>
     <string name="settings_group_help_summary">Community, discussions and problems</string>
     <string name="settings_group_permissions_summary">What the app asks Spotify for</string>
-    <string name="youtube_sign_in_required">This song plays only when signed in to YouTube Music</string>
-    <string name="youtube_signed_in_unplayable">YouTube plays this song only to signed-in accounts, and Square cannot read it yet</string>
-    <string name="page_app_summary">Language, bar, system and links</string>
+    <string name="page_app_summary">Bar, system and links</string>
     <string name="page_downloads">Downloads and storage</string>
     <string name="storage_cleanup">Cleaning up</string>
     <string name="app_clear_cache">Clear the app\'s caches</string>
@@ -379,8 +344,6 @@
     <string name="keep_playing_on_close_note">Swiping Square out of the recents leaves the music playing. The notification still stops it.</string>
     <string name="pause_for_other_apps">Pause when another app plays</string>
     <string name="pause_for_other_apps_note">If another app takes over the sound, Square pauses. Turn this off if the music keeps pausing on its own: it will play on, over videos and voice messages too.</string>
-    <string name="sponsor_block">Skip the non-music parts</string>
-    <string name="sponsor_block_note">Intros, sketches and talking in music videos, as marked by SponsorBlock\'s community. Only the video id is sent.</string>
     <string name="page_app_bar">Bottom bar</string>
     <string name="page_app_system">System</string>
     <string name="page_app_storage">Storage</string>
@@ -392,11 +355,6 @@
     <string name="playing_on">Playing on %1$s</string>
     <string name="switching">Switching…</string>
     <string name="in_a_playlist">Already in a playlist</string>
-    <string name="effect_quality">Effect quality</string>
-    <string name="effect_quality_high">Faithful</string>
-    <string name="effect_quality_high_note">Best on music, and the heaviest on the battery.</string>
-    <string name="effect_quality_light">Light</string>
-    <string name="effect_quality_light_note">The phone does the work. Kinder to older devices, rougher on attacks.</string>
     <string name="liked_songs">Liked Songs</string>
     <string name="local_files">Local files</string>
     <string name="local_files_needs_permission">Square can see the music on this phone once you allow it.</string>
@@ -407,13 +365,10 @@
     <string name="radio">Radio</string>
 
     <string name="glass">Glass</string>
-    <string name="glass_performance">Fastest</string>
-    <string name="glass_performance_note">A tinted film, with nothing sampled from behind it. Costs about as much as drawing a rectangle.</string>
     <string name="glass_balanced">Balanced</string>
     <string name="glass_balanced_note">Frost and refraction, at the strengths the app was designed against.</string>
     <string name="glass_quality">Quality</string>
     <string name="glass_quality_note">Deeper frost, stronger refraction and colour splitting at the edges. The first thing to cost frames on a busy phone.</string>
-    <string name="glass_unsupported">This phone has no hardware blur, so every surface uses the tinted film.</string>
     <string name="glass_advanced">Adjust it yourself</string>
     <string name="glass_vibrancy">Colour</string>
     <string name="glass_blur">Frost</string>
@@ -544,7 +499,6 @@
     <string name="subscribers_count">%s subscribers</string>
     <string name="exit_full_screen">Exit full screen</string>
     <string name="rotate_video">Rotate to full screen</string>
-    <string name="video_age_restricted">The official video is age-restricted and needs a YouTube sign-in: showing the song\'s own video.</string>
     <string name="video_unavailable">The official video can\'t be played: showing the song\'s own video.</string>
     <string name="added_to_queue">Added to queue: %s</string>
     <string name="videos">Videos</string>
@@ -643,13 +597,9 @@
     <string name="recap_stat_plays">plays</string>
     <string name="recap_stat_minutes">minutes in Square</string>
     <string name="recap_empty">No listens this month yet.</string>
-    <string name="recap_partial_youtube">Includes what you play in Square and, while Square is open, your YouTube Music history. Plays from other apps and devices are approximate: YouTube does not say when, only the day.</string>
     <string name="widget_description">Now playing, its controls and your recent playlists</string>
     <string name="widget_nothing_playing">Nothing playing</string>
     <string name="widget_open_app">Open Square</string>
-    <string name="animated_cover_source">Source</string>
-    <string name="animated_cover_spotify">Spotify (Canvas)</string>
-    <string name="animated_cover_apple">Apple Music</string>
     <string name="theme_title">Theme</string>
     <string name="theme_system">Same as the phone</string>
     <string name="theme_light">Light</string>
@@ -657,10 +607,6 @@
     <string name="font_title">Font</string>
     <string name="font_system">Use the phone’s font</string>
     <string name="font_serif_artists">Serif artist names</string>
-    <string name="youtube_quality_auto">Automatic: high on Wi-Fi, low on mobile data</string>
-    <string name="youtube_quality_high">High (about 128 kbps)</string>
-    <string name="youtube_quality_low">Low, saves data (about 48 kbps)</string>
-    <string name="youtube_quality_note">Applies from the next song. Downloads always keep the highest quality.</string>
     <string name="lyrics_options">Lyrics</string>
     <string name="lyrics_source_title">Source</string>
     <string name="lyrics_style_title">Style</string>
@@ -685,16 +631,12 @@
     <string name="lyrics_preferred_title">Lyrics source</string>
     <string name="lyrics_preferred_auto">Automatic (best available)</string>
     <string name="lyrics_preferred_note">Only lyrics from the chosen source are shown: if it has none for the song, no lyrics are shown. Automatic picks the best available.</string>
-    <string name="youtube_account_fallback_name">Google account</string>
-    <string name="youtube_sign_in_failed">Couldn\'t sign in to YouTube Music. Try again, and if it keeps happening, save a report in Settings → About.</string>
     <string name="spotify_dj" translatable="false">DJ</string>
     <string name="spotify_dj_title">Spotify DJ, with its voice</string>
     <string name="spotify_dj_starting">The DJ is getting ready…</string>
     <string name="spotify_dj_failed">The DJ isn\'t available right now. Try again later.</string>
     <string name="spotify_dj_talking">is talking</string>
     <string name="link_copied_open_browser">Couldn\'t open the browser. The link is copied: paste it there.</string>
-    <string name="youtube_signing_in">Signing in…</string>
-    <string name="youtube_sign_in_private">Your password goes only to Google. Square keeps the session Google gives back.</string>
     <string name="equalizer">Equalizer</string>
     <string name="page_equalizer_summary">A curve for each pair of headphones</string>
     <string name="eq_speaker">Phone speaker</string>
