@@ -25,9 +25,6 @@ jobs:
 
       - uses: ./.github/actions/setup
 
-      - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
-
       - name: Configure release signing
         id: signing
         if: github.ref == 'refs/heads/master' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
@@ -68,10 +65,14 @@ jobs:
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
 
-      - name: Build release APK (arm64-v8a)
+      - name: Run unit tests (branch push)
+        if: github.ref != 'refs/heads/master' && github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch'
+        run: ./gradlew :app:testReleaseUnitTest --stacktrace
+
+      - name: Test and build release APK (arm64-v8a)
         if: github.ref == 'refs/heads/master' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         run: |
-          ./gradlew :app:assembleRelease \
+          ./gradlew :app:testReleaseUnitTest :app:assembleRelease \
             -Psquare.versionName="${{ steps.meta.outputs.version_name }}" \
             -Psquare.versionCode="${{ steps.meta.outputs.version_code }}" \
             --stacktrace
