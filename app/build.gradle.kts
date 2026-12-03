@@ -35,8 +35,9 @@ android {
         applicationId = "dev.lelonio.square"
         minSdk = 35
         targetSdk = 35
-        versionCode = (findProperty("square.versionCode") as String?)?.toIntOrNull() ?: 76
-        versionName = (findProperty("square.versionName") as String?)?.takeIf { it.isNotBlank() } ?: "2.11.4"
+        val buildNumber = (findProperty("square.buildNumber") as String?)?.toIntOrNull()
+        versionCode = buildNumber ?: 1
+        versionName = buildNumber?.toString() ?: "dev"
         buildConfigField("boolean", "VERBOSE_LOG", "false")
         buildConfigField("boolean", "GLASS_FLAGS", "false")
     }

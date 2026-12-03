@@ -47,23 +47,9 @@ jobs:
             "$RUNNER_TEMP/release.jks" "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > keystore.properties
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
-      - name: Extract build metadata
+      - name: Set APK filename
         id: meta
-        run: |
-          COMMIT_DATE=$(git show -s --format=%cs HEAD)
-          BASE_VERSION_NAME=$(sed -n 's/.*versionName = .*?: "\(.*\)"$/\1/p' app/build.gradle.kts)
-          BASE_VERSION_CODE=$(sed -n 's/.*versionCode = .*?: \([0-9][0-9]*\)$/\1/p' app/build.gradle.kts)
-          if [ -z "$BASE_VERSION_NAME" ] || [ -z "$BASE_VERSION_CODE" ]; then
-            echo "::error::Failed to extract base version from app/build.gradle.kts"
-            exit 1
-          fi
-          VERSION_NAME="${BASE_VERSION_NAME}.${{ github.run_number }}"
-          VERSION_CODE=$((BASE_VERSION_CODE + ${{ github.run_number }}))
-          APK_NAME="square-${COMMIT_DATE}-${VERSION_NAME}-arm64-v8a.apk"
-          echo "commit_date=$COMMIT_DATE" >> "$GITHUB_OUTPUT"
-          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
-          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
-          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
+        run: echo "apk_name=square-$(git show -s --format=%cs HEAD)-${{ github.run_number }}-arm64-v8a.apk" >> "$GITHUB_OUTPUT"
 
       - name: Run unit tests (branch push)
         if: github.ref != 'refs/heads/master' && github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch'
@@ -73,8 +59,7 @@ jobs:
         if: github.ref == 'refs/heads/master' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         run: |
           ./gradlew :app:testReleaseUnitTest :app:assembleRelease \
-            -Psquare.versionName="${{ steps.meta.outputs.version_name }}" \
-            -Psquare.versionCode="${{ steps.meta.outputs.version_code }}" \
+            -Psquare.buildNumber="${{ github.run_number }}" \
             --stacktrace
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "${{ steps.meta.outputs.apk_name }}"
 
@@ -97,8 +82,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          gh release create "v${{ steps.meta.outputs.version_name }}"
+          gh release create "v${{ github.run_number }}"
           "${{ steps.meta.outputs.apk_name }}"
           --target "${{ github.sha }}"
-          --title "v${{ steps.meta.outputs.version_name }}"
+          --title "v${{ github.run_number }}"
           --generate-notes
