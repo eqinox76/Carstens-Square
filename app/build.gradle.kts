@@ -25,7 +25,9 @@ val allAbis = (findProperty("square.allAbis") as String?)?.toBoolean() == true
 val nativeAbis = if (allAbis) listOf("arm64-v8a", "armeabi-v7a") else listOf("arm64-v8a")
 
 /** NDK used for both AGP and the Cargo cross-build; keep the two in step. */
-val ndkVersionForCargo = "28.2.13676358"
+val ndkVersionForCargo = (findProperty("square.ndkVersion") as String?)?.takeIf { it.isNotBlank() }
+    ?: System.getenv("ANDROID_NDK_HOME")?.takeIf { it.isNotBlank() }?.let { File(it).name }
+    ?: "28.2.13676358"
 
 /** Maps Android ABI names to Rust target triples. */
 val rustTargets = mapOf(
@@ -101,9 +103,8 @@ android {
             isMinifyEnabled = false
         }
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            isMinifyEnabled = false
+            isShrinkResources = false
             // The real key when there is one, the debug key otherwise — see
             // keystoreProperties above. A build signed with the debug key runs
             // and can be measured; it must never be the one handed to anyone,
@@ -183,6 +184,16 @@ android {
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
+            val installedCmake = (findProperty("square.cmakeVersion") as String?)?.takeIf { it.isNotBlank() }
+                ?: System.getenv("ANDROID_HOME")
+                    ?.let { File(it, "cmake").listFiles() }
+                    ?.filter { it.isDirectory && it.name.startsWith("3.") }
+                    ?.map { it.name }
+                    ?.sorted()
+                    ?.lastOrNull()
+            if (installedCmake != null) {
+                version = installedCmake
+            }
         }
     }
 

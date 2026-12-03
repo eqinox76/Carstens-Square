@@ -13,20 +13,6 @@ runs:
         distribution: temurin
         java-version: 21
 
-    # The versions app/build.gradle.kts asks for. The NDK is also what
-    # cargo-ndk links against, and the build refuses to start without it.
-    # Licences are already accepted on GitHub's runners; `yes` is only there
-    # in case a new one appears, and is kept from failing the step when
-    # sdkmanager stops reading.
-    - name: Android SDK packages
-      shell: bash
-      run: |
-        (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
-          "platforms;android-37.0" \
-          "build-tools;36.0.0" \
-          "ndk;28.2.13676358" \
-          "cmake;3.22.1" > /dev/null
-
     # rustup is preinstalled at ~/.cargo/bin, which is the cargo the Gradle
     # task looks for first.
     - name: Rust
@@ -46,17 +32,18 @@ runs:
           ~/.cargo/git/db
           ~/.cargo/bin/cargo-ndk
           native/target
+          app/src/main/jniLibs
         key: cargo-${{ runner.os }}-${{ hashFiles('native/Cargo.lock', 'native/vendor/**', 'native/src/**') }}
         restore-keys: cargo-${{ runner.os }}-
 
-    # Bungee and its submodules, kept rather than cloned on every build. One
-    # of them, Eigen, lives on GitLab, and GitLab turning requests away under
-    # load failed the 2.6.1 release twice in a row. Keyed on the build script,
-    # which names the tag; fetchBungee skips the clone when it is there.
+    # Bungee sources and its CMake build output, kept rather than cloned and
+    # recompiled on every build.
     - uses: actions/cache@v6
       with:
-        path: native-dsp/bungee
-        key: bungee-${{ hashFiles('app/build.gradle.kts') }}
+        path: |
+          native-dsp/bungee
+          app/.cxx
+        key: bungee-${{ hashFiles('app/build.gradle.kts', 'app/src/main/cpp/**') }}
 
     - name: cargo-ndk
       shell: bash
