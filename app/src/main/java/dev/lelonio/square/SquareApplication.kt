@@ -71,12 +71,6 @@ class SquareApplication : Application(), ImageLoaderFactory {
 
         dev.lelonio.square.data.LocalFileBindings.attach(this)
         dev.lelonio.square.data.PlaylistCovers.attach(this)
-        dev.lelonio.square.backend.lyrics.LyricsLibrary.attach(
-            this,
-            spicyKey = { preferences.spicyLyricsKey.value },
-            preferred = { preferences.preferredLyricsSource.value },
-            lyricsFolder = { preferences.lyricsFolder.value },
-        )
 
         // Two things feed the offline state, and one thing reads it out to the
         // engine. The switch below is the listener's; the watch is the network

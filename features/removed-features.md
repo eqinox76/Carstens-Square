@@ -34,3 +34,9 @@ This fork strips upstream Square down to a minimal build tailored for a single *
   - Lower-density launcher mipmaps (`mipmap-mdpi`, `mipmap-hdpi`, `mipmap-xhdpi`).
   - `GlassProfile.Performance`, low-RAM fallbacks (`isLowRamDevice`, Coil `allowRgb565`), and `< 35` `Build.VERSION.SDK_INT` runtime compatibility branches across glass rendering, audio routing, local media queries, downloads, refresh-rate selection, notifications, and diagnostics.
 - **Kept:** Full hardware `RenderEffect` / AGSL Liquid Glass (`Balanced` and `Quality` profiles), `arm64-v8a`-only native build, `READ_MEDIA_AUDIO`, and `xxhdpi`/`xxxhdpi`/`anydpi-v26` launcher icons.
+
+## 6. Non-Spotify Lyrics Providers
+- **Removed:**
+  - All third-party online lyrics providers (`Amll`, `BetterLyrics`, `KuGou`, `Lossless`, `LrcLib`, `LyricsOvh`, `NetEase`, `SpicyLyrics`), `LocalLyrics`, `Ttml`, `TrackTitle`, and `LyricsLibrary` multi-source orchestration.
+  - Lyrics source picker, `LyricsCredit` / `LyricsCreditLine`, preferred lyrics source, Spicy Lyrics API key, and local `.lrc` folder settings.
+- **Kept:** Spotify lyrics via [`SpotifyLyrics`](../app/src/main/java/dev/lelonio/square/backend/lyrics/SpotifyLyrics.kt) (`Catalog.lyrics` with in-memory and `DownloadExtras` caching), Animated/Classic lyrics style toggle, ICU romanization (`Romanize`), and opt-in lyrics translation (`Translate`).

@@ -451,19 +451,10 @@ class DownloadQueue(
 
     private suspend fun keepRemainingExtras(trackUri: String) {
         runCatching {
-            val track = store.trackOf(trackUri)
-
-            // The words. Asking is the whole of the keeping: the chain the
-            // player reads writes every answer down for a track that is
-            // downloaded, and files a note when there are none. See
-            // SpotifyLyrics.
+            // The words: asking persists the answer for downloaded tracks and
+            // records a miss when Spotify has none. See SpotifyLyrics.
             if (!DownloadExtras.asked("lyrics", trackUri)) {
-                dev.lelonio.square.backend.lyrics.SpotifyLyrics.lyrics(
-                    uri = trackUri,
-                    title = track?.name.orEmpty(),
-                    artist = track?.artist.orEmpty(),
-                    durationMs = track?.durationMs ?: 0L,
-                )
+                dev.lelonio.square.backend.lyrics.SpotifyLyrics.lyrics(uri = trackUri)
             }
 
             // The Canvas: the answer as well as the video, because offline the

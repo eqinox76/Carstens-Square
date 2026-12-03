@@ -238,26 +238,12 @@ class SpotifyBackend(private val container: SquareApplication) : MusicBackend {
         }
     }
 
-    /**
-     * lossless.wtf first, Spotify's own behind it; see [Catalog.lyrics].
-     *
-     * Spotify's are line-synced and only cover what Spotify itself holds. The
-     * TTML archive is timed to the word where it has a track, so it is asked
-     * first here for the same reason it is on the other backend, and the access
-     * point answers for everything it does not have.
-     */
-    override suspend fun lyrics(
-        uri: String,
-        title: String,
-        artist: String,
-        durationMs: Long,
-    ) = dev.lelonio.square.backend.lyrics.SpotifyLyrics.lyrics(
-        uri = uri,
-        title = title,
-        artist = artist,
-        durationMs = durationMs,
-        allowNetwork = !dev.lelonio.square.playback.OfflineMode.active.value,
-    )
+    /** Lyrics for a Spotify track; see [Catalog.lyrics]. */
+    override suspend fun lyrics(uri: String) =
+        dev.lelonio.square.backend.lyrics.SpotifyLyrics.lyrics(
+            uri = uri,
+            allowNetwork = !dev.lelonio.square.playback.OfflineMode.active.value,
+        )
 
     /**
      * Whether playlists can be made and changed.

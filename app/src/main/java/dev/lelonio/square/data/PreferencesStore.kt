@@ -106,29 +106,6 @@ class PreferencesStore(context: Context) {
         prefs.edit().putBoolean(KEY_CANVAS, value).apply()
     }
 
-    private val _spicyLyricsKey = MutableStateFlow(prefs.getString(KEY_SPICY_LYRICS, null).orEmpty())
-
-    /** The listener's own Spicy Lyrics key; blank leaves that source out. */
-    val spicyLyricsKey: StateFlow<String> = _spicyLyricsKey.asStateFlow()
-
-    fun setSpicyLyricsKey(value: String) {
-        _spicyLyricsKey.value = value.trim()
-        prefs.edit().putString(KEY_SPICY_LYRICS, value.trim()).apply()
-    }
-
-    private val _preferredLyricsSource = MutableStateFlow(prefs.getString(KEY_PREFERRED_LYRICS, null).orEmpty())
-
-    /**
-     * The lyrics source to show whenever it has words for the song, by its
-     * LyricsSource name; blank for the best of them, which is the default.
-     */
-    val preferredLyricsSource: StateFlow<String> = _preferredLyricsSource.asStateFlow()
-
-    fun setPreferredLyricsSource(value: String) {
-        _preferredLyricsSource.value = value
-        prefs.edit().putString(KEY_PREFERRED_LYRICS, value).apply()
-    }
-
     /** How the lyrics are drawn: animated word by word, or as plain lines. */
     enum class LyricsStyle { ANIMATED, CLASSIC }
 
@@ -202,20 +179,6 @@ class PreferencesStore(context: Context) {
     fun setSerifArtistNames(value: Boolean) {
         _serifArtistNames.value = value
         prefs.edit().putBoolean(KEY_SERIF_ARTIST_NAMES, value).apply()
-    }
-
-    private val _lyricsFolder = MutableStateFlow(prefs.getString(KEY_LYRICS_FOLDER, null).orEmpty())
-
-    /**
-     * The music folder the listener gave access to, as a tree URI, or blank:
-     * how `.lrc` files beside their songs are read from Android 13 on, where
-     * the audio permission no longer reaches them. See LocalLyrics.
-     */
-    val lyricsFolder: StateFlow<String> = _lyricsFolder.asStateFlow()
-
-    fun setLyricsFolder(value: String) {
-        _lyricsFolder.value = value
-        prefs.edit().putString(KEY_LYRICS_FOLDER, value).apply()
     }
 
     private val _lyricsOffsets = MutableStateFlow(
@@ -403,10 +366,7 @@ class PreferencesStore(context: Context) {
         const val KEY_LYRICS_STYLE = "lyrics_style"
         const val KEY_PURE_BLACK = "pure_black"
         const val KEY_SERIF_ARTIST_NAMES = "serif_artist_names"
-        const val KEY_LYRICS_FOLDER = "lyrics_folder"
         const val KEY_LYRICS_OFFSET_PREFIX = "lyrics_offset:"
-        const val KEY_SPICY_LYRICS = "spicy_lyrics_key"
-        const val KEY_PREFERRED_LYRICS = "preferred_lyrics_source"
         const val KEY_KEEP_PLAYING = "keep_playing_on_close"
         const val KEY_PAUSE_FOR_OTHER_APPS = "pause_for_other_apps"
         const val KEY_NORMALISATION_DB = "normalisation_db"

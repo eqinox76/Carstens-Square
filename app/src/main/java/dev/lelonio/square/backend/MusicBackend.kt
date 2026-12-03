@@ -170,14 +170,8 @@ interface MusicBackend {
     /** Tracks of a playlist, album, or artist URI this backend owns. */
     suspend fun tracksOf(uri: String): List<CatalogTrack>
 
-    /**
-     * The words to a track, or null when nobody has them.
-     *
-     * Given the track's details rather than just its URI because not every
-     * backend looks lyrics up by identity — the YouTube one matches on title,
-     * artist and length against an outside database.
-     */
-    suspend fun lyrics(uri: String, title: String, artist: String, durationMs: Long): dev.lelonio.square.data.Lyrics? = null
+    /** The words to a track from Spotify, or null when unavailable. */
+    suspend fun lyrics(uri: String): dev.lelonio.square.data.Lyrics? = null
 
     /**
      * Whether the account can be asked to make and change playlists.

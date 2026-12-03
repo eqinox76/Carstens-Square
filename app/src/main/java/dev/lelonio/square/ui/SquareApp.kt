@@ -1062,70 +1062,28 @@ fun SquareApp(
     // whole of Liked Songs.
     LaunchedEffect(playback.mediaId) { viewModel.checkLiked(playback.mediaId) }
 
-    // Fetched per track. Most of the catalogue has none, so a null result is an
-    // ordinary answer that shows an empty state rather than an error.
-    LaunchedEffect(playback.mediaId, playback.title, playback.artist) {
+    // Fetched per track from Spotify. Most of the catalogue has none, so a null
+    // result is an ordinary answer that shows an empty state rather than an error.
+    LaunchedEffect(playback.mediaId) {
         val uri = playback.mediaId
         if (uri == null) {
             lyrics = null
             lyricsFor = null
             return@LaunchedEffect
         }
-        val isRemote = remote != null
-        // Lyrics are lightweight text — fetch them immediately without delay.
-        // Wait until title and artist metadata have arrived to avoid fetching
-        // with empty strings and polluting the session cache with false nulls.
-        // The player's own names only while they are this song's: read a
-        // moment after a skip they can still be the last song's, and asking
-        // under them found that song's words and kept them as this one's.
-        val own = localState.value.takeIf { !isRemote && it.mediaId == uri }
-        val currentTitle = own?.title?.ifBlank { null } ?: playback.title
-        val currentArtist = own?.artist?.ifBlank { null } ?: playback.artist
-        val currentDuration = if (isRemote && playback.durationMs > 0) {
-            playback.durationMs
-        } else {
-            own?.durationMs?.takeIf { it > 0 } ?: playback.durationMs
-        }
-
-        if (currentTitle.isBlank()) return@LaunchedEffect
-
-        // Asked again for the same song (its title or artist arrived late)
-        // with nothing to show yet: loading, not "no lyrics", until it answers.
-        if (lyricsFor != uri || lyrics == null) {
-            lyrics = null
-            lyricsFor = null
-        }
-
-        if (playback.mediaId != uri && localState.value.mediaId != uri) return@LaunchedEffect
+        lyrics = null
+        lyricsFor = null
 
         lyrics = runCatching {
             (context.applicationContext as dev.lelonio.square.SquareApplication)
                 .activeBackend
-                .lyrics(
-                    uri = uri,
-                    title = currentTitle,
-                    artist = currentArtist,
-                    durationMs = currentDuration,
-                )
+                .lyrics(uri)
         }.getOrNull()
 
-        // Only if this is still the song being played. Dismiss the spinner by assigning lyricsFor.
         if (playback.mediaId == uri || localState.value.mediaId == uri) {
             lyricsFor = uri
         } else {
             lyrics = null
-        }
-    }
-
-    // Better words found after a song was shown some: word-timed lyrics from a
-    // source further down the order. Swapped in if that song is still on.
-    val playingUri by rememberUpdatedState(playback.mediaId)
-    LaunchedEffect(Unit) {
-        dev.lelonio.square.backend.lyrics.LyricsLibrary.upgrades.collect { (uri, better) ->
-            if (uri == playingUri) {
-                lyrics = better
-                lyricsFor = uri
-            }
         }
     }
 
@@ -3041,20 +2999,6 @@ fun SquareApp(
                                 },
                                 queue = queue,
                                 lyrics = lyrics,
-                                lyricsQuery = playback.mediaId?.takeIf { playback.title.isNotBlank() }?.let { uri ->
-                                    dev.lelonio.square.backend.lyrics.LyricsQuery(
-                                        uri = uri,
-                                        title = playback.title,
-                                        artist = playback.artist,
-                                        durationMs = playback.durationMs,
-                                    )
-                                },
-                                // Shown at once; LyricsLibrary has already kept
-                                // it as this song's words from now on.
-                                onLyricsChosen = { chosen ->
-                                    lyrics = chosen
-                                    lyricsFor = playback.mediaId
-                                },
                                 // Loading until the answer in hand is this
                                 // track's, which covers the wait before the
                                 // fetch has even begun.

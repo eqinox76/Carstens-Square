@@ -83,7 +83,6 @@ import androidx.compose.animation.core.tween
 import com.adamglin.phosphoricons.regular.DeviceMobile
 import com.adamglin.phosphoricons.regular.Moon
 import com.adamglin.phosphoricons.regular.CircleHalf
-import com.adamglin.phosphoricons.regular.FolderOpen
 import com.adamglin.phosphoricons.regular.Sun
 import com.adamglin.phosphoricons.regular.Package
 import com.adamglin.phosphoricons.regular.FilmStrip
@@ -494,22 +493,6 @@ fun SettingsScreen(
         }
 
         if (shown == SettingsPage.Playback && "listening" in openGroups) groupEnd(Group.LISTENING)
-
-        if (shown == SettingsPage.Playback) groupHeading(Group.LYRICS, open = "lyrics" in openGroups) { toggleGroup("lyrics") }
-
-        if (shown == SettingsPage.Playback && "lyrics" in openGroups) groupItem("lyrics-source", Group.LYRICS) {
-            PreferredLyricsSection()
-        }
-
-        if (shown == SettingsPage.Playback && "lyrics" in openGroups) groupItem("lyrics-folder", Group.LYRICS) {
-            LyricsFolderSection()
-        }
-
-        if (shown == SettingsPage.Playback && "lyrics" in openGroups) groupItem("spicy-lyrics", Group.LYRICS) {
-            SpicyLyricsSection()
-        }
-
-        if (shown == SettingsPage.Playback && "lyrics" in openGroups) groupEnd(Group.LYRICS)
 
         if (shown == SettingsPage.Playback) groupHeading(Group.COVERS, open = "covers" in openGroups) { toggleGroup("covers") }
 
@@ -1514,192 +1497,6 @@ private fun QualitySection() {
 }
 
 /**
- * The listener's own Spicy Lyrics key.
- *
- * Optional: without it the source is simply not asked. The key comes from
- * Square's page in Spicy Lyrics' catalogue, which gives each person their own,
- * as the API's terms ask of an app that runs on other people's phones.
- */
-@Composable
-private fun SpicyLyricsSection() {
-    val context = LocalContext.current
-    val store = remember(context) {
-        (context.applicationContext as dev.lelonio.square.SquareApplication).preferences
-    }
-    val saved by store.spicyLyricsKey.collectAsStateWithLifecycle()
-    var draft by remember(saved) { mutableStateOf(saved) }
-    val uriHandler = LocalUriHandler.current
-    Section(stringResource(R.string.spicy_lyrics_title)) {
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
-            Text(
-                stringResource(R.string.spicy_lyrics_note),
-                style = MaterialTheme.typography.bodySmall,
-                color = InkDim,
-            )
-            androidx.compose.material3.OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                label = { Text(stringResource(R.string.spicy_lyrics_key)) },
-                singleLine = true,
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp),
-            )
-        }
-        RowDivider()
-        if (draft.trim() != saved) {
-            ActionRow(stringResource(R.string.save), destructive = false, icon = PhosphorIcons.Regular.Check) {
-                store.setSpicyLyricsKey(draft)
-            }
-            RowDivider()
-        }
-        if (saved.isNotEmpty()) {
-            ActionRow(stringResource(R.string.spicy_lyrics_remove), destructive = true) {
-                store.setSpicyLyricsKey("")
-            }
-            RowDivider()
-        }
-        ActionRow(stringResource(R.string.spicy_lyrics_get_key), destructive = false, icon = PhosphorIcons.Regular.ArrowUpRight) {
-            runCatching { uriHandler.openUri(dev.lelonio.square.backend.lyrics.SpicyLyrics.KEY_PAGE) }
-        }
-    }
-}
-
-/**
- * The lyrics source to show first, or none and the best of them.
- *
- * Folded under one row showing the choice: the list is every source there
- * is, and most people never open it. Only the sources the current service
- * asks, so a YouTube Music listener is not offered Spotify's own words.
- */
-@Composable
-private fun PreferredLyricsSection() {
-    val context = LocalContext.current
-    val store = remember(context) {
-        (context.applicationContext as dev.lelonio.square.SquareApplication).preferences
-    }
-    val chosen by store.preferredLyricsSource.collectAsStateWithLifecycle()
-    // Read so that entering or removing a Spicy Lyrics key changes the list.
-    val spicyKey by store.spicyLyricsKey.collectAsStateWithLifecycle()
-    val sources = remember(spicyKey) {
-        dev.lelonio.square.backend.lyrics.LyricsLibrary.sourcesFor("spotify:track:")
-    }
-    val auto = stringResource(R.string.lyrics_preferred_auto)
-    val current = sources.firstOrNull { it.name == chosen }?.label ?: auto
-    var open by remember { mutableStateOf(false) }
-    Section(stringResource(R.string.lyrics_preferred_title)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable { open = !open }
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(current, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Icon(
-                if (open) PhosphorIcons.Regular.CaretUp else PhosphorIcons.Regular.CaretDown,
-                contentDescription = null,
-                tint = InkDim,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        if (open) {
-            RowDivider()
-            ChoiceRow(label = auto, selected = sources.none { it.name == chosen }) {
-                store.setPreferredLyricsSource("")
-                open = false
-            }
-            sources.forEach { source ->
-                RowDivider()
-                ChoiceRow(label = source.label, selected = source.name == chosen) {
-                    store.setPreferredLyricsSource(source.name)
-                    open = false
-                }
-            }
-        }
-        RowDivider()
-        Text(
-            stringResource(R.string.lyrics_preferred_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = InkDim,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-        )
-    }
-}
-
-/**
- * The music folder `.lrc` files are read from, beside their songs.
- *
- * Only from Android 13, where the audio permission stopped reaching files that
- * are not audio; before that they are read without asking. See LocalLyrics.
- */
-@Composable
-private fun LyricsFolderSection() {
-    val context = LocalContext.current
-    val store = remember(context) {
-        (context.applicationContext as dev.lelonio.square.SquareApplication).preferences
-    }
-    val folder by store.lyricsFolder.collectAsStateWithLifecycle()
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-        if (tree == null) return@rememberLauncherForActivityResult
-        runCatching {
-            context.contentResolver.takePersistableUriPermission(
-                tree,
-                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
-            )
-        }
-        // Let go of the folder this replaces, so the grants do not pile up.
-        folder.takeIf { it.isNotBlank() && it != tree.toString() }?.let { old ->
-            runCatching {
-                context.contentResolver.releasePersistableUriPermission(
-                    android.net.Uri.parse(old),
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
-            }
-        }
-        store.setLyricsFolder(tree.toString())
-    }
-    // "primary:Music" reads as "Music"; the root of a card as its name.
-    val name = remember(folder) {
-        folder.takeIf { it.isNotBlank() }?.let { uri ->
-            runCatching {
-                android.provider.DocumentsContract.getTreeDocumentId(android.net.Uri.parse(uri))
-                    .let { id -> id.substringAfter(':').ifBlank { id.substringBefore(':') } }
-            }.getOrNull()
-        }
-    }
-    Section(stringResource(R.string.lyrics_folder_title)) {
-        ActionRow(
-            name ?: stringResource(R.string.lyrics_folder_choose),
-            destructive = false,
-            icon = PhosphorIcons.Regular.FolderOpen,
-        ) { runCatching { pick.launch(null) } }
-        if (name != null) {
-            RowDivider()
-            ActionRow(stringResource(R.string.lyrics_folder_forget), destructive = true) {
-                runCatching {
-                    context.contentResolver.releasePersistableUriPermission(
-                        android.net.Uri.parse(folder),
-                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                    )
-                }
-                store.setLyricsFolder("")
-            }
-        }
-        RowDivider()
-        Text(
-            stringResource(R.string.lyrics_folder_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = InkDim,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-        )
-    }
-}
-
-/**
  * The third-party code this app ships, and under what.
  *
  * Not a nicety: Bungee is MPL-2.0 and the Backdrop components are Apache-2.0,
@@ -1979,7 +1776,6 @@ private fun Section(title: String?, content: @Composable () -> Unit) {
 private enum class Group(@StringRes val title: Int, @StringRes val summary: Int, val icon: ImageVector) {
     SOUND(R.string.settings_group_sound, R.string.settings_group_sound_summary, PhosphorIcons.Regular.Waveform),
     LISTENING(R.string.settings_group_listening, R.string.settings_group_listening_summary, PhosphorIcons.Regular.Playlist),
-    LYRICS(R.string.settings_group_lyrics, R.string.settings_group_lyrics_summary, PhosphorIcons.Regular.MicrophoneStage),
     COVERS(R.string.settings_group_covers, R.string.settings_group_covers_summary, PhosphorIcons.Regular.FilmStrip),
     SETUP(R.string.settings_group_setup, R.string.settings_group_setup_summary, PhosphorIcons.Regular.Key),
     DOWNLOADS(R.string.downloads, R.string.settings_group_downloads_summary, PhosphorIcons.Regular.DownloadSimple),

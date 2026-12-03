@@ -340,10 +340,6 @@ fun PlayerScreen(
     queue: List<QueueEntry>,
     lyrics: dev.lelonio.square.data.Lyrics?,
     lyricsLoading: Boolean,
-    /** The song the lyrics are for, so the panel can ask every source about it. */
-    lyricsQuery: dev.lelonio.square.backend.lyrics.LyricsQuery? = null,
-    /** Words picked from another source in the panel. */
-    onLyricsChosen: (dev.lelonio.square.data.Lyrics) -> Unit = {},
     /** Who made the track, for the credits panel; null until it is asked for. */
     credits: dev.lelonio.square.backend.spotify.SpotifyCredits.Credits?,
     creditsLoading: Boolean,
@@ -1357,8 +1353,6 @@ fun PlayerScreen(
                                 Stage.LYRICS -> LyricsStage(
                                     lyrics = lyrics,
                                     loading = lyricsLoading,
-                                    query = lyricsQuery,
-                                    onChosen = onLyricsChosen,
                                     positionMs = positionMs,
                                     isPlaying = state.isPlaying,
                                     onSeek = onSeek,
@@ -2785,8 +2779,6 @@ private const val FILM_VALUE = 0.24f
 private fun LyricsStage(
     lyrics: dev.lelonio.square.data.Lyrics?,
     loading: Boolean,
-    query: dev.lelonio.square.backend.lyrics.LyricsQuery?,
-    onChosen: (dev.lelonio.square.data.Lyrics) -> Unit,
     positionMs: State<Long>,
     isPlaying: Boolean,
     onSeek: (Long) -> Unit,
@@ -2803,7 +2795,7 @@ private fun LyricsStage(
         (context.applicationContext as dev.lelonio.square.SquareApplication).preferences
     }
     val style by preferences.lyricsStyle.collectAsStateWithLifecycle()
-    var optionsOpen by remember(query?.uri) { androidx.compose.runtime.mutableStateOf(false) }
+    var optionsOpen by remember(lyrics) { androidx.compose.runtime.mutableStateOf(false) }
 
     // The words shown as late as the listener set for these headphones (#143):
     // the position they follow is the player's, less the delay, and a line
@@ -2900,14 +2892,10 @@ private fun LyricsStage(
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         when {
-            optionsOpen && query != null -> LyricsOptionsPanel(
-                query = query,
-                current = lyrics?.source,
+            optionsOpen -> LyricsOptionsPanel(
                 style = style,
                 onStyle = preferences::setLyricsStyle,
-                onChoose = onChosen,
                 onDismiss = { optionsOpen = false },
-                backdrop = backdrop,
             )
 
             loading -> androidx.compose.material3.CircularProgressIndicator(
@@ -2950,40 +2938,15 @@ private fun LyricsStage(
             }
         }
 
-        // Where the words came from, and the way to the other sources and
-        // to the other style: low on the left, across from the panel's other
-        // controls. Shown with no words as well, since another source may
-        // have what the usual order stopped short of.
-        // The credit a source asks for, on screen with its words: Spicy Lyrics
-        // makes it a condition of using it. Across the top, clear of the
-        // controls below.
-        val credit = lyrics?.credit
-        if (credit != null && !optionsOpen && !loading) {
-            LyricsCreditLine(
-                credit = credit,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(horizontal = 24.dp, vertical = 4.dp),
-            )
-        }
-
-        if (query != null && !loading && !optionsOpen) {
-            LyricsSourceChip(
-                source = lyrics?.source,
+        if (lyrics != null && !loading && !optionsOpen) {
+            LyricsStyleButton(
                 backdrop = backdrop,
                 onClick = { optionsOpen = true },
-                // At the top of the column the translation and the karaoke
-                // stand in, above them. With no words there is no
-                // translation to sit above, so it takes that place instead.
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(
                         end = 6.dp,
-                        bottom = when {
-                            lyrics == null -> 6.dp
-                            canRomanize -> 106.dp
-                            else -> 56.dp
-                        },
+                        bottom = if (canRomanize) 106.dp else 56.dp,
                     ),
             )
         }
