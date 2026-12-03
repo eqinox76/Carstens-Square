@@ -59,8 +59,8 @@ android {
         minSdk = 26
         // soloist-android spike: 28 lets the app execute what it downloads.
         targetSdk = 35
-        versionCode = 76
-        versionName = "2.11.4"
+        versionCode = (findProperty("square.versionCode") as String?)?.toIntOrNull() ?: 76
+        versionName = (findProperty("square.versionName") as String?)?.takeIf { it.isNotBlank() } ?: "2.11.4"
         buildConfigField("boolean", "VERBOSE_LOG", "false")
         buildConfigField("boolean", "GLASS_FLAGS", "false")
 

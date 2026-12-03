@@ -11,12 +11,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- Required from API 33 for the playback notification to be visible. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!--
-      Square updates itself: it re-implements Spotify's protocol, so the Play
-      Store is out and its own releases are the only channel there is. The user
-      still confirms every install in Android's own dialog.
-    -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!--
       Reading the audio already on the phone. Square hands downloading to
@@ -119,21 +113,12 @@
         </activity>
 
         <!--
-          The download of a new version, which has to be allowed to finish:
-          see UpdateService.
-        -->
-        <!--
           Its own service, not a second job for the player's: a playlist can be
           downloading with nothing playing, and music can play with nothing left
           to fetch. Not exported — only this app ever starts it.
         -->
         <service
             android:name=".download.DownloadService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <service
-            android:name=".update.UpdateService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
@@ -202,10 +187,6 @@
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
-
-        <receiver
-            android:name=".update.InstallReceiver"
-            android:exported="false" />
 
         <!-- The crash report, handed to whatever app it is shared to; see Report. -->
         <provider

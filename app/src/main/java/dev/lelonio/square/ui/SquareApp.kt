@@ -133,8 +133,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.IntOffset
 import dev.lelonio.square.ui.components.TrackSheet
 import dev.lelonio.square.ui.components.TrackSheetAction
-import dev.lelonio.square.ui.components.UpdateSheet
-import dev.lelonio.square.update.Updater
 import dev.lelonio.square.ui.library.openLink
 import com.adamglin.phosphoricons.regular.Download
 import com.adamglin.phosphoricons.regular.LinkSimple
@@ -1657,13 +1655,8 @@ fun SquareApp(
                 // it refracts was not being recorded while it was the only
                 // thing open, so the glass had nothing behind it and the sheet
                 // came up as a transparent panel with no depth at all.
-                // The update sheet is glass like the rest, so it has to be
-                // counted here too: the layer below is only recorded while
-                // something is reading it, and a panel over an unrecorded
-                // backdrop has nothing to refract — it came out flat.
-                var updateOpen by remember { mutableStateOf(false) }
                 val sheetsOpen = trackMenu != null || addToPlaylist.open || playlistMenu != null ||
-                    sharedTrack != null || friendsOpen || updateOpen || sheetHost.open
+                    sharedTrack != null || friendsOpen || sheetHost.open
                 // Kept on a little past the close, or the layer would stop
                 // being recorded while the sheet is still fading out over it
                 // and the panel would go black on the way down.
@@ -4078,8 +4071,6 @@ fun SquareApp(
                 // Here rather than at the top of the app: a sheet made of
                 // glass has to be drawn where there is a layer to refract, and
                 // this is the layer the other sheets use.
-                UpdatePrompt(overlayBackdrop, onOpenChange = { updateOpen = it })
-
                 AddToPlaylistSheet(
                     state = addToPlaylist,
                     backdrop = overlayBackdrop,
@@ -4459,122 +4450,6 @@ private fun Player.cycleRepeatMode() {
  * pre-shuffle one, so the permutation has to be applied to find the track that
  * was actually playing.
  */
-/**
- * Asks GitHub for a newer release when the app opens, and says so if there is one.
- *
- * This used to be a button in the settings and nothing else, on the grounds
- * that the check is a request made for the app's benefit rather than the
- * user's. The trouble with that is who it leaves behind: an app no store can
- * reach, whose owner never opens the settings, stays on the version it was
- * installed with forever, security fixes and all. So it runs on its own now,
- * with the cost kept small: at most one request every six hours, and one
- * dialog per release, ever.
- *
- * Everything that can go wrong is silence. The check is not something the user
- * asked for, so a failure is not something to tell them about.
- */
-@Composable
-private fun UpdatePrompt(
-    backdrop: dev.lelonio.square.ui.glass.backdrop.Backdrop,
-    onOpenChange: (Boolean) -> Unit,
-) {
-    val context = LocalContext.current
-    val updater = remember(context) {
-        (context.applicationContext as dev.lelonio.square.SquareApplication).updater
-    }
-    val prefs = remember(context) { dev.lelonio.square.data.PreferencesStore(context) }
-    val scope = rememberCoroutineScope()
-    val state by updater.state.collectAsStateWithLifecycle()
-
-    // The installer's dialog, started from here: a window in front is the one
-    // place Android lets it start from (#229). Collected only while the app is
-    // in front, so a download finished in the background asks on return.
-    val confirm by updater.confirm.collectAsStateWithLifecycle()
-    LaunchedEffect(confirm) {
-        val intent = confirm ?: return@LaunchedEffect
-        updater.confirmShown()
-        runCatching { context.startActivity(intent) }
-            .onFailure {
-                android.util.Log.w("Updater", "installer dialog refused: $it")
-                updater.installAbandoned()
-            }
-    }
-
-    // Each time the app comes to the front, not only when it is launched. A
-    // music app is rarely launched: it stays in the background between
-    // listens, so a check made only at launch could wait days for the next
-    // one and the release went by unannounced.
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    LaunchedEffect(lifecycleOwner) {
-        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-            val now = System.currentTimeMillis()
-            if (now - prefs.lastUpdateCheck() < UPDATE_CHECK_INTERVAL_MS) return@repeatOnLifecycle
-            // Recorded before the call rather than after it: a phone with no
-            // network would otherwise ask again at every launch, which is the
-            // one shape of this that would be a nuisance.
-            prefs.setLastUpdateCheck(now)
-            runCatching { updater.check() }
-        }
-    }
-
-    // Held while the download runs: the state moves on from Available the
-    // moment the fetch starts, and the sheet has to stay to show it happening.
-    var offered by remember { mutableStateOf<Updater.State.Available?>(null) }
-    var dismissed by remember { mutableStateOf(false) }
-    (state as? Updater.State.Available)?.let { found ->
-        // Already offered, and turned down. The version is remembered rather
-        // than a flag, so the next release is news again.
-        if (found.version != prefs.skippedUpdate()) offered = found
-    }
-    val available = offered ?: return
-
-    // Held across the trip to the system settings, so granting the permission
-    // continues the install instead of dropping it.
-    var pending by remember { mutableStateOf<Updater.State.Available?>(null) }
-    val permission = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) {
-        val update = pending ?: return@rememberLauncherForActivityResult
-        pending = null
-        if (updater.canInstall()) updater.install(update)
-    }
-
-    val downloading = state is Updater.State.Downloading
-    val installing = state is Updater.State.Installing
-
-    // What the layer below is recorded for; see [sheetsOpen].
-    val showing = !dismissed && !installing
-    LaunchedEffect(showing) { onOpenChange(showing) }
-    DisposableEffect(Unit) { onDispose { onOpenChange(false) } }
-
-    UpdateSheet(
-        version = available.version,
-        size = available.bytes.takeIf { it > 0 }?.let { "%.1f MB".format(it / 1_000_000.0) },
-        notes = available.notes,
-        progress = (state as? Updater.State.Downloading)?.progress,
-        downloading = downloading,
-        onInstall = {
-            if (updater.canInstall()) {
-                updater.install(available)
-            } else {
-                pending = available
-                permission.launch(updater.permissionIntent())
-            }
-        },
-        onDismiss = {
-            prefs.setSkippedUpdate(available.version)
-            dismissed = true
-        },
-        backdrop = backdrop,
-        // Gone once the system installer has it: what happens next is Android's
-        // dialog, and two things asking about the same install is one too many.
-        visible = showing,
-    )
-}
-
-/** At most one check every six hours, however often the app is opened. */
-private const val UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
-
 private fun savedPlaybackSeed(context: android.content.Context): PlaybackState? {
     val saved = dev.lelonio.square.data.PlaybackStore(context).load() ?: return null
     val position = saved.shuffleOrder?.getOrNull(saved.index) ?: saved.index

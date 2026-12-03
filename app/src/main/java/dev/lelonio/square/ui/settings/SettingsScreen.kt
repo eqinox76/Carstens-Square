@@ -41,7 +41,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.lelonio.square.update.Updater
 import kotlinx.coroutines.launch
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -226,22 +225,6 @@ fun SettingsScreen(
     val askToSaveReport: (java.io.File) -> Unit = { file ->
         pendingReport = file
         saveReport.launch(file.name)
-    }
-
-    val updater = remember(context) {
-        (context.applicationContext as dev.lelonio.square.SquareApplication).updater
-    }
-    var pendingUpdate by remember { mutableStateOf<Updater.State.Available?>(null) }
-    val installPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) {
-        val update = pendingUpdate ?: return@rememberLauncherForActivityResult
-        pendingUpdate = null
-        scope.launch { if (updater.canInstall()) updater.install(update) }
-    }
-    val askToInstall: (Updater.State.Available) -> Unit = { update ->
-        pendingUpdate = update
-        installPermission.launch(updater.permissionIntent())
     }
 
     // Set rather than assigned from inside, because the page being drawn is a
@@ -950,14 +933,6 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = InkDim,
                 )
-            }
-        }
-
-        // The update on its own, never folded away: the one thing on this
-        // page somebody comes to do rather than to read.
-        if (shown == SettingsPage.About) item("update") {
-            Section(null) {
-                UpdateRow(askToInstall)
             }
         }
 
@@ -2039,66 +2014,6 @@ private fun YouTubeQualitySection() {
             color = InkDim,
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
         )
-    }
-}
-
-/**
- * Checking for, and installing, a new version.
- *
- * A button rather than something that happens on its own: the check is a
- * request to GitHub carrying the user's address, made for the app's benefit
- * rather than theirs, and nothing here needs it badly enough to make it
- * automatic.
- */
-@Composable
-private fun UpdateRow(onNeedsPermission: (Updater.State.Available) -> Unit) {
-    val context = LocalContext.current
-    val updater = remember(context) {
-        (context.applicationContext as dev.lelonio.square.SquareApplication).updater
-    }
-    val state by updater.state.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-
-    val status = when (val current = state) {
-        is Updater.State.Idle -> null
-        is Updater.State.Checking -> stringResource(R.string.update_checking)
-        is Updater.State.UpToDate -> stringResource(R.string.update_none)
-        is Updater.State.Available -> stringResource(R.string.update_available, current.version)
-        is Updater.State.Downloading ->
-            current.progress?.let { "${(it * 100).toInt()}%" } ?: stringResource(R.string.update_downloading)
-        is Updater.State.Installing -> stringResource(R.string.update_installing)
-        is Updater.State.Failed ->
-            if (current.reason == Updater.REASON_PERMISSION) stringResource(R.string.update_needs_permission)
-            else stringResource(R.string.update_failed)
-    }
-
-    val busy = state is Updater.State.Checking ||
-        state is Updater.State.Downloading ||
-        state is Updater.State.Installing
-
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(enabled = !busy) {
-                scope.launch { updater.checkAndInstall()?.let(onNeedsPermission) }
-            }
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            stringResource(R.string.check_for_updates),
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.weight(1f),
-        )
-        if (status != null) {
-            Text(
-                status,
-                style = MaterialTheme.typography.bodyMedium,
-                color = InkDim,
-                textAlign = androidx.compose.ui.text.style.TextAlign.End,
-            )
-        }
     }
 }
 

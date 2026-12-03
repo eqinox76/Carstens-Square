@@ -1,42 +1,102 @@
-name: Build
+name: Build APK
 
-# Every push to master and every pull request gets an APK, so a change can be
-# tried on a phone without building it by hand. No signing secrets here: with
-# no keystore the build signs with the debug key, and GitHub does not hand
-# secrets to pull requests from forks anyway.
 on:
   push:
-    branches: [master]
   pull_request:
+    branches: [ master ]
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
-  apk:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
+    permissions:
+      contents: write
+
+    env:
+      GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false
+
     steps:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup
 
-      # The same three APKs a release has: arm64, 32-bit and universal. A
-      # local build makes arm64 alone; see allAbis in app/build.gradle.kts.
-      - name: Build
-        run: ./gradlew :app:assembleDev -Psquare.allAbis=true --stacktrace
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
 
-      - uses: actions/upload-artifact@v7
+      - name: Configure release signing
+        id: signing
+        if: github.ref == 'refs/heads/master' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            if [ "${{ github.ref }}" = "refs/heads/master" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              echo "::error::Release signing secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_PASSWORD, KEY_ALIAS) are not configured"
+              exit 1
+            fi
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyPassword=%s\nkeyAlias=%s\n' \
+            "$RUNNER_TEMP/release.jks" "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > keystore.properties
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Extract build metadata
+        id: meta
+        run: |
+          COMMIT_DATE=$(git show -s --format=%cs HEAD)
+          BASE_VERSION_NAME=$(sed -n 's/.*versionName = .*?: "\(.*\)"$/\1/p' app/build.gradle.kts)
+          BASE_VERSION_CODE=$(sed -n 's/.*versionCode = .*?: \([0-9][0-9]*\)$/\1/p' app/build.gradle.kts)
+          if [ -z "$BASE_VERSION_NAME" ] || [ -z "$BASE_VERSION_CODE" ]; then
+            echo "::error::Failed to extract base version from app/build.gradle.kts"
+            exit 1
+          fi
+          VERSION_NAME="${BASE_VERSION_NAME}.${{ github.run_number }}"
+          VERSION_CODE=$((BASE_VERSION_CODE + ${{ github.run_number }}))
+          APK_NAME="square-${COMMIT_DATE}-${VERSION_NAME}-arm64-v8a.apk"
+          echo "commit_date=$COMMIT_DATE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Build release APK (arm64-v8a)
+        if: github.ref == 'refs/heads/master' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        run: |
+          ./gradlew :app:assembleRelease \
+            -Psquare.versionName="${{ steps.meta.outputs.version_name }}" \
+            -Psquare.versionCode="${{ steps.meta.outputs.version_code }}" \
+            --stacktrace
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "${{ steps.meta.outputs.apk_name }}"
+
+      - name: Verify APK signature
+        if: steps.signing.outputs.signed == 'true'
+        run: "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "${{ steps.meta.outputs.apk_name }}"
+
+      - name: Upload PR APK artifact
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
         with:
-          name: square-dev-${{ github.sha }}
-          path: |
-            app/build/outputs/apk/dev/app-arm64-v8a-dev.apk
-            app/build/outputs/apk/dev/app-armeabi-v7a-dev.apk
-            app/build/outputs/apk/dev/app-universal-dev.apk
-          retention-days: 14
+          name: ${{ steps.meta.outputs.apk_name }}
+          path: ${{ steps.meta.outputs.apk_name }}
+          retention-days: 7
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "v${{ steps.meta.outputs.version_name }}"
+          "${{ steps.meta.outputs.apk_name }}"
+          --target "${{ github.sha }}"
+          --title "v${{ steps.meta.outputs.version_name }}"
+          --generate-notes
