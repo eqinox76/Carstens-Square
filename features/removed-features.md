@@ -1,0 +1,36 @@
+# Removed Features (Pixel 9a Slim Fork)
+
+This fork strips upstream Square down to a minimal build tailored for a single **Pixel 9a** running **Android 15+ (`arm64-v8a`)**.
+
+## 1. Non-English Localization
+- **Removed:** All non-English resource directories (`app/src/main/res/values-*`), `locales_config.xml`, `LanguageStore`, runtime locale wrapping (`MainActivity`, `WebSdkActivity`, `MediaBrowseTree`), and language selection screens in onboarding and settings.
+- **Kept:** English (`res/values/`) only.
+
+## 2. YouTube Music / InnerTube Source
+- **Removed:**
+  - The `:innertube` Gradle module (`innertube/`, `settings.gradle.kts`, `gradle/libs.versions.toml`, `app/build.gradle.kts`).
+  - All YouTube backend classes (`backend/youtube/*` including `YouTubeBackend`, `YouTubeAccount`, `YouTubePlayerFactory`, `YouTubeVideoMode`, `NewPipeDownloader`, `SponsorBlock`, `SongCounterparts`, etc.).
+  - YouTube history/downloads/onboarding/switching (`YouTubeListening*`, `YouTubeDownloads`, `BackendChoiceScreen`, `SignInHint`, `DownloadHandoff`, `SetupPreview`).
+- **Kept:** Spotify-only source with **both** playback engines (`librespot` + Web Playback SDK fallback, and `Soloist`), Spotify Connect, Spotify DJ, Spotify Video + Picture-in-Picture, and Spotify Canvas.
+
+## 3. Non-Equalizer Audio DSP
+- **Removed:**
+  - C++ Bungee time-stretching / pitch-shifting native code (`app/src/main/cpp/`, `native-dsp/`) and CMake build wiring.
+  - `BungeeAudioProcessor`, `Stretcher`, `CentreExtractor`, `KaraokeDial`, `PlayerReverb`, `ReverbTuning`, `EffectPresets`, `AudioEffects`, and `EffectQualityStore`.
+  - Speed, pitch, reverb, karaoke, effect preset, and DSP quality controls across playback, service, panel, and settings.
+- **Kept:** [`EqualizerAudioProcessor`](../app/src/main/java/dev/lelonio/square/playback/EqualizerAudioProcessor.kt) (per-output multi-band equalizer), lyrics timing delay slider, and sleep timer.
+
+## 4. Apple Music Animated Covers & Catalogue Artwork
+- **Removed:**
+  - `AppleCatalog`, `MotionCover`, `motion_cover.xml`, and `media3-exoplayer-hls`.
+  - Cover source selection (`CoverSource` / `animatedCoverSource`), `AppleCatalog` album/artist/hero/logo lookups (`dressPage`, `loadNowPlayingArt`, `prefetchArt`), and Apple artwork download caching.
+- **Kept:** Spotify artwork & ambient color extraction, Spotify Canvas looping clips, and Spotify Music Videos (`media3-exoplayer-dash`).
+
+## 5. Pre-API 35, Non-`arm64` & Low-End Fallbacks
+- **Removed:**
+  - Support below Android 15 (`minSdk` raised from 26 to **35**; Cargo NDK platform raised to `-P 35`).
+  - `armeabi-v7a`, universal APK splits, and the `square.allAbis` build option.
+  - `READ_EXTERNAL_STORAGE` (`maxSdkVersion="32"`) permission.
+  - Lower-density launcher mipmaps (`mipmap-mdpi`, `mipmap-hdpi`, `mipmap-xhdpi`).
+  - `GlassProfile.Performance`, low-RAM fallbacks (`isLowRamDevice`, Coil `allowRgb565`), and `< 35` `Build.VERSION.SDK_INT` runtime compatibility branches across glass rendering, audio routing, local media queries, downloads, refresh-rate selection, notifications, and diagnostics.
+- **Kept:** Full hardware `RenderEffect` / AGSL Liquid Glass (`Balanced` and `Quality` profiles), `arm64-v8a`-only native build, `READ_MEDIA_AUDIO`, and `xxhdpi`/`xxxhdpi`/`anydpi-v26` launcher icons.
