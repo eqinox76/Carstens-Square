@@ -79,7 +79,8 @@ jobs:
 
       - name: Verify APK signature
         if: steps.signing.outputs.signed == 'true'
-        run: "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "${{ steps.meta.outputs.apk_name }}"
+        run: |
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "${{ steps.meta.outputs.apk_name }}"
 
       - name: Upload PR APK artifact
         if: github.event_name == 'pull_request'
