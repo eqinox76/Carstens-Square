@@ -43,7 +43,19 @@ object SessionKeeper {
     @Volatile
     var engine: Engine? = null
 
-    class Engine(val running: () -> Boolean, val start: () -> Unit)
+    @Volatile
+    var inForeground: Boolean = false
+        private set
+
+    @Volatile
+    private var attempting: Boolean = false
+
+    class Engine(
+        val running: () -> Boolean,
+        val start: () -> Unit,
+        val starting: () -> Boolean = { false },
+        val onForeground: () -> Unit = {},
+    )
 
     /**
      * Told when a reconnection of this keeper's brought the session back.
@@ -84,6 +96,41 @@ object SessionKeeper {
     }
 
     /**
+     * Checks session health when the UI returns to foreground so dead Doze
+     * sockets heal before Play is pressed.
+     */
+    fun onForeground() {
+        inForeground = true
+        val scope = scope ?: return
+        if (!wanted() || OfflineMode.reason.value == OfflineMode.Reason.MANUAL) return
+        scope.launch {
+            val eng = engine ?: return@launch
+            if (eng.starting()) return@launch
+            if (!eng.running()) {
+                if (tries?.isActive == true && !attempting) {
+                    tries?.cancel()
+                    tries = null
+                }
+                start("foreground")
+                return@launch
+            }
+            val alive = withContext(Dispatchers.IO) { live() }
+            if (!alive) {
+                if (tries?.isActive == true && !attempting) {
+                    tries?.cancel()
+                    tries = null
+                }
+                start("foreground")
+            }
+            eng.onForeground()
+        }
+    }
+
+    fun onBackground() {
+        inForeground = false
+    }
+
+    /**
      * The engine came up, or came back, with no session while a network is up:
      * signal and no data, a server that did not answer, a login that timed out.
      */
@@ -101,15 +148,20 @@ object SessionKeeper {
                     return@launch
                 }
                 val engine = engine
-                if (engine != null && !engine.running()) {
-                    android.util.Log.i(TAG, "starting the engine again ($why, try ${attempt + 1})")
-                    engine.start()
-                    // The start runs on its own and reports through the
-                    // service; give the handshake its time before looking.
-                    delay(START_WAIT_MS)
-                } else {
-                    android.util.Log.i(TAG, "reconnecting ($why, try ${attempt + 1})")
-                    withContext(Dispatchers.IO) { runCatching { NativeBridge.reconnect() } }
+                attempting = true
+                try {
+                    if (engine != null && !engine.running()) {
+                        android.util.Log.i(TAG, "starting the engine again ($why, try ${attempt + 1})")
+                        engine.start()
+                        // The start runs on its own and reports through the
+                        // service; give the handshake its time before looking.
+                        delay(START_WAIT_MS)
+                    } else {
+                        android.util.Log.i(TAG, "reconnecting ($why, try ${attempt + 1})")
+                        withContext(Dispatchers.IO) { runCatching { NativeBridge.reconnect() } }
+                    }
+                } finally {
+                    attempting = false
                 }
                 if (live()) {
                     android.util.Log.i(TAG, "session back")
@@ -125,7 +177,8 @@ object SessionKeeper {
 
     /** A session the engine itself vouches for, not a network that happens to be there. */
     private fun live(): Boolean =
-        runCatching { NativeBridge.isConnected && !NativeBridge.isOffline }.getOrDefault(false)
+        runCatching { NativeBridge.isConnected && !NativeBridge.isOffline && !NativeBridge.spircLost }
+            .getOrDefault(false)
 
     /** At once, then further apart, then once a minute for good. */
     private fun schedule(): Sequence<Long> =

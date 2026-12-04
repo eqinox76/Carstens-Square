@@ -432,6 +432,7 @@ private fun rememberLocalAudioPermission(onAnswered: () -> Unit): () -> Unit {
 @Composable
 fun SquareApp(
     player: Player?,
+    onPlayerAction: ((Player) -> Unit) -> Unit = { action -> player?.let(action) },
     /**
      * Plays a queue.
      *
@@ -555,7 +556,7 @@ fun SquareApp(
         }
     }
     val queueActions = dev.lelonio.square.ui.player.QueueActions(
-        onPlay = { player?.seekTo(it, 0L) },
+        onPlay = { onPlayerAction { p -> p.seekTo(it, 0L) } },
         onRemove = { indices ->
             player?.let { p ->
                 // From the last up, so each index still points at its track.
@@ -2208,18 +2209,18 @@ fun SquareApp(
                                             else RemoteConnect.play(id)
                                         }
                                     } else {
-                                        player?.togglePlay()
+                                        onPlayerAction { it.togglePlay() }
                                     }
                                 },
                                 onNext = {
                                     if (remote != null) onRemote(RemoteConnect::next)
-                                    else player?.seekToNextMediaItem()
+                                    else onPlayerAction { it.seekToNextMediaItem() }
                                 },
                                 onPrevious = {
                                     if (remote != null) onRemote(RemoteConnect::previous)
-                                    else player?.seekToPrevious()
+                                    else onPlayerAction { it.seekToPrevious() }
                                 },
-                                onSeek = { positionMillis -> player?.seekTo(positionMillis) },
+                                onSeek = { positionMillis -> onPlayerAction { it.seekTo(positionMillis) } },
                             )
                         }
                     } else {
@@ -2943,7 +2944,7 @@ fun SquareApp(
                                             else RemoteConnect.play(id)
                                         }
                                     } else {
-                                        player?.togglePlay()
+                                        onPlayerAction { it.togglePlay() }
                                     }
                                 },
                                 onNext = {
@@ -2955,7 +2956,7 @@ fun SquareApp(
                                         dev.lelonio.square.backend.spotify
                                             .SpotifyVideoMode.skip(forward = true)
                                     } else {
-                                        player?.seekToNextMediaItem()
+                                        onPlayerAction { it.seekToNextMediaItem() }
                                     }
                                 },
                                 onPrevious = {
@@ -2964,14 +2965,14 @@ fun SquareApp(
                                         dev.lelonio.square.backend.spotify
                                             .SpotifyVideoMode.skip(forward = false)
                                     } else {
-                                        player?.seekToPrevious()
+                                        onPlayerAction { it.seekToPrevious() }
                                     }
                                 },
                                 onSeek = { target ->
                                     if (remote != null) {
                                         onRemote { id -> RemoteConnect.seek(id, target) }
                                     } else {
-                                        player?.seekTo(target)
+                                        onPlayerAction { it.seekTo(target) }
                                     }
                                 },
                                 onToggleShuffle = {
@@ -2979,9 +2980,13 @@ fun SquareApp(
                                         val wanted = remote?.shuffle != true
                                         onRemote { id -> RemoteConnect.setShuffle(id, wanted) }
                                     } else {
-                                        if (player is androidx.media3.session.MediaController) {
-                                            player.sendCustomCommand(androidx.media3.session.SessionCommand(dev.lelonio.square.data.SmartShuffle.COMMAND, android.os.Bundle.EMPTY), android.os.Bundle.EMPTY)
-                                        } else player?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
+                                        onPlayerAction { p ->
+                                            if (p is androidx.media3.session.MediaController) {
+                                                p.sendCustomCommand(androidx.media3.session.SessionCommand(dev.lelonio.square.data.SmartShuffle.COMMAND, android.os.Bundle.EMPTY), android.os.Bundle.EMPTY)
+                                            } else {
+                                                p.shuffleModeEnabled = !p.shuffleModeEnabled
+                                            }
+                                        }
                                     }
                                 },
                                 onCycleRepeat = {
@@ -2994,7 +2999,7 @@ fun SquareApp(
                                         val track = current?.repeatContext == true
                                         onRemote { id -> RemoteConnect.setRepeat(id, context, track) }
                                     } else {
-                                        player?.cycleRepeatMode()
+                                        onPlayerAction { it.cycleRepeatMode() }
                                     }
                                 },
                                 queue = queue,
@@ -3007,7 +3012,7 @@ fun SquareApp(
                                 credits = credits,
                                 creditsLoading = creditsLoading,
                                 onWantCredits = viewModel::loadCredits,
-                                onPlayQueueItem = { player?.seekTo(it, 0L) },
+                                onPlayQueueItem = { onPlayerAction { p -> p.seekTo(it, 0L) } },
                                 queueActions = queueActions,
                                 backdrop = playerBackdrop,
                                 canvas = canvas,

@@ -18,7 +18,6 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import com.google.common.util.concurrent.MoreExecutors
 import dev.lelonio.square.data.CatalogTrack
 import dev.lelonio.square.playback.PlaybackService
 
@@ -26,9 +25,9 @@ import dev.lelonio.square.playback.PlaybackService
  * Owns the connection to the playback service; everything visual lives in
  * [SquareApp].
  *
- * The controller is activity-scoped rather than kept in a ViewModel because it
- * has to be released when the UI goes away — the session keeps playing without
- * it, and holding one from a backgrounded app leaks a binder connection.
+ * The controller is activity-scoped and stays bound across background
+ * transitions so returning to the app never drops immediate resume taps or
+ * tears down an idle service; it is released in [onDestroy].
  */
 @UnstableApi
 private const val ACTION_LISTEN = "dev.lelonio.square.LISTEN_ONLY"
@@ -37,6 +36,8 @@ private const val ACTION_TOGGLE = "dev.lelonio.square.PIP_TOGGLE"
 class MainActivity : ComponentActivity() {
 
     private var controller by mutableStateOf<MediaController?>(null)
+    private var controllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
+    private var pendingControllerAction: ((MediaController) -> Unit)? = null
 
     /**
      * Bumped when something asks for the player to be open — the notification,
@@ -58,6 +59,63 @@ class MainActivity : ComponentActivity() {
 
     /** The screen's fastest mode while the app is on screen; see the class. */
     private val touchRefreshRate = TouchRefreshRate(this)
+
+    private fun connectController() {
+        if (controller?.isConnected == true || controllerFuture != null) return
+        val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
+        val future = MediaController.Builder(this, token)
+            .setListener(object : MediaController.Listener {
+                override fun onDisconnected(disconnected: MediaController) {
+                    if (controller === disconnected) controller = null
+                }
+            })
+            .buildAsync()
+        controllerFuture = future
+        future.addListener(
+            {
+                if (controllerFuture !== future) return@addListener
+                controllerFuture = null
+                if (isDestroyed || isFinishing) {
+                    MediaController.releaseFuture(future)
+                    return@addListener
+                }
+                val raw = runCatching { future.get() }.getOrNull()
+                val built = raw?.takeIf { it.isConnected }
+                if (raw != null && built == null) raw.release()
+                controller = built
+                if (built != null) {
+                    // The floating window's own button has to say what it does now,
+                    // and the system only redraws it when the parameters are set
+                    // again.
+                    built.addListener(object : androidx.media3.common.Player.Listener {
+                        override fun onIsPlayingChanged(isPlaying: Boolean) {
+                            if (!inPictureInPicture) return
+                            runCatching { setPictureInPictureParams(pipParams()) }
+                        }
+                    })
+                    pendingControllerAction?.let { action ->
+                        pendingControllerAction = null
+                        action(built)
+                    }
+                }
+            },
+            androidx.core.content.ContextCompat.getMainExecutor(this),
+        )
+    }
+
+    private fun withController(action: (MediaController) -> Unit) {
+        val current = controller
+        if (current != null && current.isConnected) {
+            action(current)
+            return
+        }
+        pendingControllerAction = action
+        if (current != null) {
+            current.release()
+            controller = null
+        }
+        connectController()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -96,10 +154,13 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        connectController()
+
         setContent {
             dev.lelonio.square.ui.theme.ChosenTheme {
                 SquareApp(
                     player = controller,
+                    onPlayerAction = { action -> withController { action(it) } },
                     onPlay = ::play,
                     onEnqueue = ::enqueue,
                     onEnqueueAll = ::enqueueAll,
@@ -183,7 +244,7 @@ class MainActivity : ComponentActivity() {
     private val listenRequest = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
             if (intent?.action == ACTION_TOGGLE) {
-                controller?.let { if (it.isPlaying) it.pause() else it.play() }
+                withController { if (it.isPlaying) it.pause() else it.play() }
                 return
             }
             if (intent?.action != ACTION_LISTEN) return
@@ -273,6 +334,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         touchRefreshRate.hold()
         dev.lelonio.square.data.RemoteConnect.onAppOpened()
+        dev.lelonio.square.playback.SessionKeeper.onForeground()
         androidx.core.content.ContextCompat.registerReceiver(
             this,
             listenRequest,
@@ -280,32 +342,27 @@ class MainActivity : ComponentActivity() {
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         super.onStart()
-        val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
-        val future = MediaController.Builder(this, token).buildAsync()
-        future.addListener(
-            {
-                // The activity may already be stopping by the time this lands.
-                controller = runCatching { future.get() }.getOrNull()
-                // The floating window's own button has to say what it does now,
-                // and the system only redraws it when the parameters are set
-                // again.
-                controller?.addListener(object : androidx.media3.common.Player.Listener {
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        if (!inPictureInPicture) return
-                        runCatching { setPictureInPictureParams(pipParams()) }
-                    }
-                })
-            },
-            MoreExecutors.directExecutor(),
-        )
+        if (controller?.isConnected == false) {
+            controller?.release()
+            controller = null
+        }
+        connectController()
     }
 
     override fun onStop() {
         touchRefreshRate.reset()
         runCatching { unregisterReceiver(listenRequest) }
+        dev.lelonio.square.playback.SessionKeeper.onBackground()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        pendingControllerAction = null
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
         controller?.release()
         controller = null
-        super.onStop()
+        super.onDestroy()
     }
 
     /** Sends the visible list to the session, starting at the tapped track. */
@@ -324,7 +381,11 @@ class MainActivity : ComponentActivity() {
          */
         positionMs: Long = 0L,
     ) {
-        val player = controller ?: return
+        val player = controller?.takeIf { it.isConnected }
+        if (player == null) {
+            withController { play(tracks, index, contextUri, asContext, contextLabel, positionMs) }
+            return
+        }
 
         // An episode picks up where the listener left it, from whichever list
         // it was tapped in; see EpisodeProgress.
@@ -431,7 +492,11 @@ class MainActivity : ComponentActivity() {
      * having nothing happen reads as the gesture having failed.
      */
     private fun enqueue(track: CatalogTrack) {
-        val player = controller ?: return
+        val player = controller?.takeIf { it.isConnected }
+        if (player == null) {
+            withController { enqueue(track) }
+            return
+        }
         val wasEmpty = player.mediaItemCount == 0
         // The index is a formality: the item asks to play next and the queue in
         // the service picks the place, because only it knows where the run of
@@ -455,8 +520,12 @@ class MainActivity : ComponentActivity() {
      * Appends multiple tracks to the end of the queue (used for continuous Autoplay).
      */
     private fun enqueueAll(tracks: List<CatalogTrack>) {
-        val player = controller ?: return
         if (tracks.isEmpty()) return
+        val player = controller?.takeIf { it.isConnected }
+        if (player == null) {
+            withController { enqueueAll(tracks) }
+            return
+        }
         val wasEmpty = player.mediaItemCount == 0
         val items = tracks.map { toMediaItem(it, playNext = false) }
         player.addMediaItems(items)

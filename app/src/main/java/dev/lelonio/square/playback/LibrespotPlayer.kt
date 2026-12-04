@@ -80,6 +80,8 @@ class LibrespotPlayer(
     private var queueLoadGeneration = 0L
     private var waitingToSendLoad = false
     private var wantedWhenLoadIsSent = false
+    private var prewarming = false
+    private var awaitingClusterForPrewarm = false
     private var trackFadePending = false
     private var awaitingLoadStart = false
     private var lastReportedUri: String? = null
@@ -96,25 +98,32 @@ class LibrespotPlayer(
         audioOutput.finishTrackChange()
     }
 
-    private fun pushQueue(startPlaying: Boolean, positionMs: Int = 0, takeOver: Boolean = false) {
+    private fun pushQueue(
+        startPlaying: Boolean,
+        positionMs: Int = 0,
+        takeOver: Boolean = false,
+        silent: Boolean = false,
+    ) {
         val tracks = queue.items.toList()
         if (tracks.isEmpty()) return
         val generation = ++queueLoadGeneration
         ownQueuePending = true
         waitingToSendLoad = true
+        prewarming = silent && !startPlaying && !playWhenReady && !wantPlay
+        awaitingClusterForPrewarm = false
         val targetUri = tracks.getOrNull(queue.currentIndex)?.uri
         awaitingLoadStart = targetUri != null && targetUri == lastReportedUri
         wantedWhenLoadIsSent = startPlaying || playWhenReady || wantPlay
         clearSeek()
         this.positionMs = positionMs.toLong()
-        playbackState = Player.STATE_BUFFERING
+        if (!silent) playbackState = Player.STATE_BUFFERING
         handler.removeCallbacks(giveUpOnOwnQueue)
         handler.postDelayed(giveUpOnOwnQueue, TRACK_CONFIRM_MS)
         val index = queue.currentIndex
         val contextUri = queue.contextUri.orEmpty()
         val djActive = dev.lelonio.square.backend.spotify.SpotifyDj.enabled &&
             dev.lelonio.square.backend.spotify.SpotifyDj.isDj(contextUri)
-        beginTrackFade()
+        if (!silent) beginTrackFade()
         withDevice {
             if (generation != queueLoadGeneration) return@withDevice
             waitingToSendLoad = false
@@ -136,9 +145,30 @@ class LibrespotPlayer(
                 }
                 if (generation != queueLoadGeneration) return@engine
                 NativeBridge.djSetActive(djActive)
-                NativeBridge.loadQueue(tracks.map { it.uri }, index, wanted, positionMs, contextUri)
-                handler.post {
-                    if (!released && generation == queueLoadGeneration) engineQueueStale = false
+                try {
+                    NativeBridge.loadQueue(tracks.map { it.uri }, index, wanted, positionMs, contextUri)
+                    handler.post {
+                        if (!released && generation == queueLoadGeneration) engineQueueStale = false
+                    }
+                } catch (t: Throwable) {
+                    handler.post {
+                        if (!released && generation == queueLoadGeneration) {
+                            ownQueuePending = false
+                            awaitingLoadStart = false
+                            loadInFlight = false
+                            prewarming = false
+                            engineQueueStale = true
+                            handler.removeCallbacks(giveUpOnOwnQueue)
+                            if (!skipPending && !skipInFlight) {
+                                finishTrackFade()
+                                if (!silent || wantPlay || playWhenReady) {
+                                    playbackState = if (sounding) Player.STATE_READY else Player.STATE_IDLE
+                                }
+                            }
+                            invalidateState()
+                        }
+                    }
+                    throw t
                 }
             }
         }
@@ -685,12 +715,57 @@ class LibrespotPlayer(
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - handedBackAt < 3_000L) return
         handedBackAt = now
+        if (!(playWhenReady || wantPlay)) {
+            engineQueueStale = true
+            if (SessionKeeper.inForeground) preparePausedOnForeground()
+            return
+        }
         withDevice {
             val shouldPlay = playWhenReady || wantPlay
-            if (shouldPlay) playbackState = Player.STATE_BUFFERING
+            if (!shouldPlay) {
+                engineQueueStale = true
+                if (SessionKeeper.inForeground) preparePausedOnForeground()
+                return@withDevice
+            }
+            playbackState = Player.STATE_BUFFERING
             engineQueueStale = true
-            pushQueue(startPlaying = shouldPlay, positionMs = currentPosition.toInt())
+            pushQueue(startPlaying = true, positionMs = currentPosition.toInt())
             invalidateState()
+        }
+    }
+
+    private fun canPrewarmPaused(): Boolean =
+        !released && !awaitingEngine && !playWhenReady && !wantPlay && !parked &&
+            !reconnecting && !OfflineMode.active.value && !deviceGone && remote == null &&
+            !dev.lelonio.square.data.RemoteConnect.elsewhereActive.value &&
+            queue.items.isNotEmpty() && !loadOnItsWay() && !ownQueuePending &&
+            !skipPending && !skipInFlight && !prewarming &&
+            (engineStopped || engineQueueStale)
+
+    fun preparePausedOnForeground(allowClusterRetry: Boolean = true) {
+        handler.post {
+            if (!canPrewarmPaused()) return@post
+            engine("prewarm check") {
+                dev.lelonio.square.data.RemoteConnect.refresh()
+                val devices = dev.lelonio.square.data.RemoteConnect.devices.value
+                val otherActive = devices.any { it.active && !it.isThisPhone }
+                if (OfflineMode.active.value || otherActive || dev.lelonio.square.data.RemoteConnect.elsewhereActive.value) {
+                    return@engine
+                }
+                if (devices.isEmpty()) {
+                    if (allowClusterRetry) {
+                        handler.post {
+                            if (canPrewarmPaused()) awaitingClusterForPrewarm = true
+                        }
+                    }
+                    return@engine
+                }
+                handler.post {
+                    if (!canPrewarmPaused()) return@post
+                    engineStopped = false
+                    pushQueue(startPlaying = false, positionMs = positionMs.toInt(), silent = true)
+                }
+            }
         }
     }
 
@@ -852,6 +927,16 @@ class LibrespotPlayer(
         // pending skip so what the engine says about the track it is still on
         // does not pull the screen back to it.
         if (!playWhenReady && !deviceGone && engineIndex >= 0) {
+            if (prewarming) {
+                queueLoadGeneration++
+                prewarming = false
+                ownQueuePending = false
+                waitingToSendLoad = false
+                awaitingLoadStart = false
+                loadInFlight = false
+                engineQueueStale = true
+                handler.removeCallbacks(giveUpOnOwnQueue)
+            }
             deferredSkip = queue.currentIndex != engineIndex || this.positionMs > 0
             skipPending = deferredSkip
             handler.removeCallbacks(settleSkip)
@@ -970,6 +1055,32 @@ class LibrespotPlayer(
         return Futures.immediateVoidFuture()
     }
 
+    private fun sendPlay(generation: Long) {
+        engine("play") {
+            runCatching { NativeBridge.play() }.onFailure {
+                val disconnected = runCatching {
+                    !NativeBridge.isConnected || NativeBridge.spircLost
+                }.getOrDefault(true)
+                if (disconnected && !OfflineMode.active.value) {
+                    runCatching { NativeBridge.reconnect() }
+                }
+                handler.post {
+                    if (!released && wantPlay && queue.items.isNotEmpty() &&
+                        generation == queueLoadGeneration && !ownQueuePending &&
+                        !skipPending && !skipInFlight
+                    ) {
+                        engineQueueStale = true
+                        engineStopped = false
+                        playbackState = Player.STATE_BUFFERING
+                        pushQueue(startPlaying = true, positionMs = positionMs.toInt())
+                        invalidateState()
+                    }
+                }
+                throw it
+            }
+        }
+    }
+
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         // The buttons follow the music. Everything below drives this phone's
         // own engine, which is silent while another device is playing.
@@ -1032,28 +1143,17 @@ class LibrespotPlayer(
             // it), so the button spun forever; the track is loaded again where
             // it was paused instead.
             if (!waitingToSendLoad) {
-                if (!loadOnItsWay() && !ownQueuePending && !skipPending && !skipInFlight &&
+                if (prewarming) {
+                    // Silent pre-warm is already in flight; applyEvent("paused") will call sendPlay.
+                } else if (!loadOnItsWay() && !ownQueuePending && !skipPending && !skipInFlight &&
                     (currentMediaItem == null || engineStopped || engineQueueStale) && queue.items.isNotEmpty()
                 ) {
                     engineStopped = false
+                    playbackState = Player.STATE_BUFFERING
                     pushQueue(startPlaying = true, positionMs = positionMs.toInt())
                     invalidateState()
                 } else {
-                    val generation = queueLoadGeneration
-                    engine("play") {
-                        runCatching { NativeBridge.play() }.onFailure {
-                            handler.post {
-                                if (!released && wantPlay && queue.items.isNotEmpty() &&
-                                    generation == queueLoadGeneration && !ownQueuePending &&
-                                    !skipPending && !skipInFlight
-                                ) {
-                                    pushQueue(startPlaying = true, positionMs = positionMs.toInt())
-                                    invalidateState()
-                                }
-                            }
-                            throw it
-                        }
-                    }
+                    sendPlay(queueLoadGeneration)
                 }
             }
             // A pending switch can still have the previous song buffered.
@@ -1347,20 +1447,29 @@ class LibrespotPlayer(
 
     /** A push that never landed must not switch adoption off for good. */
     private val giveUpOnOwnQueue = Runnable {
+        val wasPrewarming = prewarming
         queueLoadGeneration++
+        prewarming = false
         ownQueuePending = false
         waitingToSendLoad = false
         awaitingLoadStart = false
         loadInFlight = false
+        if (wasPrewarming) engineQueueStale = true
         if (!skipPending && !skipInFlight) {
             finishTrackFade()
-            playbackState = if (sounding) Player.STATE_READY else Player.STATE_IDLE
+            playbackState = when {
+                wasPrewarming && !wantPlay && !playWhenReady && queue.items.isNotEmpty() -> Player.STATE_READY
+                sounding -> Player.STATE_READY
+                else -> Player.STATE_IDLE
+            }
         }
         invalidateState()
     }
 
     private fun resetTrackRequests() {
         queueLoadGeneration++
+        prewarming = false
+        awaitingClusterForPrewarm = false
         ownQueuePending = false
         waitingToSendLoad = false
         awaitingLoadStart = false
@@ -1905,7 +2014,9 @@ class LibrespotPlayer(
                 if (!targetMatches && sounding) return
                 if (targetMatches && !pendingTrack) positionMs = eventPositionMs
                 engineStopped = false
-                playbackState = Player.STATE_BUFFERING
+                if (!(prewarming && !wantPlay && !playWhenReady)) {
+                    playbackState = Player.STATE_BUFFERING
+                }
                 if (uri.isNotEmpty()) bandwidth.loading(uri)
                 // Loaded straight into the player, around Connect: nobody but
                 // this side will move on from it, even once the session is back.
@@ -1914,6 +2025,7 @@ class LibrespotPlayer(
                 handler.removeCallbacks(stallWatch)
             }
             "playing" -> {
+                prewarming = false
                 // If the listener pressed pause while this load was still in
                 // flight, honour that pause instead of reactivating AudioTrack
                 // until a later paused event arrives.
@@ -1944,16 +2056,36 @@ class LibrespotPlayer(
                 }
             }
             "paused" -> {
-                if (pendingTrack && playWhenReady) return
-                loadInFlight = false
-                if (!reconnecting && !deviceGone) wantPlay = false
-                playbackState = Player.STATE_READY
-                playWhenReady = false
-                // A pause is not a stall.
-                handler.removeCallbacks(stallWatch)
-                if (!seekInFlight) positionMs = eventPositionMs
-                onPlaybackActive(false)
-                if (targetMatches) finishTrackFade()
+                if (prewarming && targetMatches) {
+                    prewarming = false
+                    ownQueuePending = false
+                    loadInFlight = false
+                    engineStopped = false
+                    engineIndex = queue.currentIndex
+                    handler.removeCallbacks(giveUpOnOwnQueue)
+                    handler.removeCallbacks(stallWatch)
+                    if (!seekInFlight) positionMs = eventPositionMs
+                    if (wantPlay || playWhenReady) {
+                        playbackState = Player.STATE_BUFFERING
+                        onPlaybackActive(true)
+                        sendPlay(queueLoadGeneration)
+                    } else {
+                        playbackState = Player.STATE_READY
+                        playWhenReady = false
+                        onPlaybackActive(false)
+                    }
+                } else {
+                    if (pendingTrack && playWhenReady) return
+                    loadInFlight = false
+                    if (!reconnecting && !deviceGone) wantPlay = false
+                    playbackState = Player.STATE_READY
+                    playWhenReady = false
+                    // A pause is not a stall.
+                    handler.removeCallbacks(stallWatch)
+                    if (!seekInFlight) positionMs = eventPositionMs
+                    onPlaybackActive(false)
+                    if (targetMatches) finishTrackFade()
+                }
             }
             "position" -> {
                 // Progress arrived, so the stream is keeping up: the watch is
@@ -1993,6 +2125,7 @@ class LibrespotPlayer(
             }
             "stopped" -> {
                 if (pendingTrack) return
+                prewarming = false
                 loadInFlight = false
                 clearSeek()
                 if (!reconnecting && !deviceGone) wantPlay = false
@@ -2015,6 +2148,10 @@ class LibrespotPlayer(
             // published, and whoever is showing it redraws.
             "cluster" -> {
                 refreshConnect()
+                if (awaitingClusterForPrewarm) {
+                    awaitingClusterForPrewarm = false
+                    if (SessionKeeper.inForeground) preparePausedOnForeground(allowClusterRetry = false)
+                }
                 // And again shortly after.
                 //
                 // A handover is two facts arriving separately: the account says

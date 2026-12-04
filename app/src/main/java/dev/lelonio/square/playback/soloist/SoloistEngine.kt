@@ -290,6 +290,9 @@ object SoloistEngine {
     @Volatile
     private var socket: WebSocket? = null
 
+    @Volatile
+    private var socketPort: Int? = null
+
     private var codec: String? = null
     private var bitrate: Int? = null
 
@@ -428,6 +431,7 @@ object SoloistEngine {
     fun stop() {
         socket?.close(1000, null)
         socket = null
+        socketPort = null
         process?.let { running ->
             running.destroy()
             runCatching { running.waitFor(3, TimeUnit.SECONDS) }
@@ -442,6 +446,19 @@ object SoloistEngine {
         _state.value = State()
         StreamQuality.clear()
         if (::app.isInitialized) ZeroConf.withdraw(app)
+    }
+
+    @Synchronized
+    fun ensureConnected(context: Context) {
+        if (!isEnabled(context)) return
+        if (process?.isAlive != true) {
+            start(context)
+            return
+        }
+        val port = socketPort ?: return
+        if (socket == null) {
+            connect(port)
+        }
     }
 
     /**
@@ -788,6 +805,7 @@ object SoloistEngine {
     // ------------------------------------------------------------- WebSocket
 
     private fun connect(port: Int) {
+        socketPort = port
         val request = Request.Builder().url("ws://127.0.0.1:$port").build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -806,6 +824,10 @@ object SoloistEngine {
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 Log.w(TAG, "socket failed: $t")
+                if (socket === webSocket) socket = null
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (socket === webSocket) socket = null
             }
         })

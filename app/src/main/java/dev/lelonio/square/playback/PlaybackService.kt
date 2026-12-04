@@ -46,6 +46,8 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var tokens: TokenStore
     private var session: MediaLibrarySession? = null
     private var engineStarted = false
+    @Volatile
+    private var engineConnecting = false
 
     private lateinit var container: dev.lelonio.square.SquareApplication
     private lateinit var browseTree: MediaBrowseTree
@@ -459,7 +461,12 @@ class PlaybackService : MediaLibraryService() {
         super.onCreate()
         // The keeper starts this engine again when its start failed; see
         // SessionKeeper.engine.
-        SessionKeeper.engine = SessionKeeper.Engine(running = { engineStarted }, start = { connectEngine() })
+        SessionKeeper.engine = SessionKeeper.Engine(
+            running = { engineStarted },
+            start = { connectEngine() },
+            starting = { engineConnecting },
+            onForeground = { onAppForeground() },
+        )
         playbackStore = PlaybackStore(this)
         container = application as dev.lelonio.square.SquareApplication
         // The container's own store, not one of this service's making. Two
@@ -1665,91 +1672,98 @@ class PlaybackService : MediaLibraryService() {
         // starting the engine would take the audio device out from under it.
         val engine = librespot ?: return@launch
         engineStarted = true
+        engineConnecting = true
 
-        // Before the engine plays anything. The player asks this store on every
-        // load, and setting it later would leave a window in which a downloaded
-        // track streamed instead of playing from the phone.
-        withContext(Dispatchers.IO) {
-            container.downloads.load()
-            runCatching {
-                NativeBridge.setDownloadRoot(container.downloads.root.absolutePath)
-            }.onFailure {
-                android.util.Log.w(TAG, "downloads have no home: $it")
+        val outcome = try {
+            // Before the engine plays anything. The player asks this store on every
+            // load, and setting it later would leave a window in which a downloaded
+            // track streamed instead of playing from the phone.
+            withContext(Dispatchers.IO) {
+                container.downloads.load()
+                runCatching {
+                    NativeBridge.setDownloadRoot(container.downloads.root.absolutePath)
+                }.onFailure {
+                    android.util.Log.w(TAG, "downloads have no home: $it")
+                }
             }
+
+            runCatching {
+                // Empty is a real answer here. The engine keeps the credential the
+                // access point issued and prefers it, so a token is only needed by a
+                // device logging in for the first time: refusing to start without
+                // one would throw away a session that works because the OAuth half
+                // of it, which playback does not use, has lapsed.
+                val kept = dev.lelonio.square.auth.EngineCredentials.exist(this@PlaybackService)
+                val accessToken = runCatching { tokens.validAccessToken() }
+                    .getOrElse { error ->
+                        if (!kept) throw error
+                        android.util.Log.w(TAG, "no token, logging in with the kept credential", error)
+                        ""
+                    }
+                withContext(Dispatchers.IO) {
+                    val begin = { NativeBridge.start(
+                        // Must match the id the OAuth token was minted for.
+                        // `Login5Manager::auth_token` always asks as a stored
+                        // credential, and that path signs the request with the
+                        // session's client id — so the two have to agree or the
+                        // access point rejects every catalogue call.
+                        clientId = SpotifyOAuth.CLIENT_ID,
+                        deviceName = dev.lelonio.square.playback.ConnectName.of(this@PlaybackService),
+                        // Kept across launches, so the account sees this phone as
+                        // one device rather than a new one every time.
+                        deviceId = container.preferences.deviceId(),
+                        accessToken = accessToken,
+                        // filesDir, not cacheDir: credentials must survive the
+                        // system reclaiming cache space, or the next launch loses
+                        // catalogue access until the user logs in again.
+                        credentialsDir = filesDir.resolve("librespot").absolutePath,
+                        cacheDir = cacheDir.absolutePath,
+                        // The app's own language, not the account's. Spotify
+                        // localises what it answers with, artwork included: the
+                        // generated playlists carry the language in the cover's
+                        // URL, so the tiles came back in English.
+                        language = appLanguage(),
+                        bitrateKbps = quality.bitrateKbps().also {
+                            android.util.Log.i(
+                                TAG,
+                                "quality: starting at $it kbps" +
+                                    " (link estimate ${quality.linkKbps()} kbps)",
+                            )
+                            applyNormalisation(container.preferences.normalisationDb.value)
+                        },
+                        // Off is zero, which is upstream librespot's own behaviour.
+                        crossfadeMs = crossfade.durationMs(),
+                        listener = engine,
+                    ) }
+                    try {
+                        begin()
+                    } catch (already: IllegalStateException) {
+                        // Left running by this service's previous instance in the
+                        // same process (the app closed and opened again while the
+                        // process lived on). That engine reports to a service that
+                        // is gone, and refusing to start a second left this one
+                        // with no engine it could use: no Soloist, and a restored
+                        // queue that librespot was then refused. Shut down and
+                        // started again, for this service.
+                        if (already.message?.contains("already started") != true) throw already
+                        android.util.Log.i(TAG, "engine left running by the last service: starting it again")
+                        runCatching { NativeBridge.shutdown() }
+                        begin()
+                    }
+                }
+                // The engine starts on librespot's own defaults, which cut a track
+                // off the moment another is asked for; see PlayerConfig.
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        NativeBridge.setSkipFade(container.preferences.skipFadeMs())
+                    }
+                }
+            }
+        } finally {
+            engineConnecting = false
         }
 
-        runCatching {
-            // Empty is a real answer here. The engine keeps the credential the
-            // access point issued and prefers it, so a token is only needed by a
-            // device logging in for the first time: refusing to start without
-            // one would throw away a session that works because the OAuth half
-            // of it, which playback does not use, has lapsed.
-            val kept = dev.lelonio.square.auth.EngineCredentials.exist(this@PlaybackService)
-            val accessToken = runCatching { tokens.validAccessToken() }
-                .getOrElse { error ->
-                    if (!kept) throw error
-                    android.util.Log.w(TAG, "no token, logging in with the kept credential", error)
-                    ""
-                }
-            withContext(Dispatchers.IO) {
-                val begin = { NativeBridge.start(
-                    // Must match the id the OAuth token was minted for.
-                    // `Login5Manager::auth_token` always asks as a stored
-                    // credential, and that path signs the request with the
-                    // session's client id — so the two have to agree or the
-                    // access point rejects every catalogue call.
-                    clientId = SpotifyOAuth.CLIENT_ID,
-                    deviceName = dev.lelonio.square.playback.ConnectName.of(this@PlaybackService),
-                    // Kept across launches, so the account sees this phone as
-                    // one device rather than a new one every time.
-                    deviceId = container.preferences.deviceId(),
-                    accessToken = accessToken,
-                    // filesDir, not cacheDir: credentials must survive the
-                    // system reclaiming cache space, or the next launch loses
-                    // catalogue access until the user logs in again.
-                    credentialsDir = filesDir.resolve("librespot").absolutePath,
-                    cacheDir = cacheDir.absolutePath,
-                    // The app's own language, not the account's. Spotify
-                    // localises what it answers with, artwork included: the
-                    // generated playlists carry the language in the cover's
-                    // URL, so the tiles came back in English.
-                    language = appLanguage(),
-                    bitrateKbps = quality.bitrateKbps().also {
-                        android.util.Log.i(
-                            TAG,
-                            "quality: starting at $it kbps" +
-                                " (link estimate ${quality.linkKbps()} kbps)",
-                        )
-                        applyNormalisation(container.preferences.normalisationDb.value)
-                    },
-                    // Off is zero, which is upstream librespot's own behaviour.
-                    crossfadeMs = crossfade.durationMs(),
-                    listener = engine,
-                ) }
-                try {
-                    begin()
-                } catch (already: IllegalStateException) {
-                    // Left running by this service's previous instance in the
-                    // same process (the app closed and opened again while the
-                    // process lived on). That engine reports to a service that
-                    // is gone, and refusing to start a second left this one
-                    // with no engine it could use: no Soloist, and a restored
-                    // queue that librespot was then refused. Shut down and
-                    // started again, for this service.
-                    if (already.message?.contains("already started") != true) throw already
-                    android.util.Log.i(TAG, "engine left running by the last service: starting it again")
-                    runCatching { NativeBridge.shutdown() }
-                    begin()
-                }
-            }
-            // The engine starts on librespot's own defaults, which cut a track
-            // off the moment another is asked for; see PlayerConfig.
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    NativeBridge.setSkipFade(container.preferences.skipFadeMs())
-                }
-            }
-        }.onFailure { error ->
+        outcome.onFailure { error ->
             engineStarted = false
             android.util.Log.e(TAG, "engine start failed: $error", error)
             // Not up at all, which on no data is ordinary: the keeper starts it
@@ -1805,8 +1819,23 @@ class PlaybackService : MediaLibraryService() {
             ) {
                 swapPlayer(PlayerKind.SOLOIST, restore = true)
                 (player as? dev.lelonio.square.playback.soloist.SoloistPlayer)?.preload()
+            } else if (playerKind == PlayerKind.SPOTIFY && !offline && SessionKeeper.inForeground) {
+                librespot?.preparePausedOnForeground()
             }
             observeForSaving()
+        }
+    }
+
+    private fun onAppForeground() {
+        scope.launch {
+            when (playerKind) {
+                PlayerKind.SPOTIFY -> librespot?.preparePausedOnForeground()
+                PlayerKind.SOLOIST -> {
+                    dev.lelonio.square.playback.soloist.SoloistEngine.ensureConnected(this@PlaybackService)
+                    (player as? dev.lelonio.square.playback.soloist.SoloistPlayer)?.preload()
+                }
+                else -> Unit
+            }
         }
     }
 
