@@ -2401,7 +2401,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun launchRefresh() = viewModelScope.launch {
+    private data class StartupRestore(
+        val library: UiState.Ready?,
+        val shelves: List<HomeShelf>?,
+        val albums: List<CatalogPlaylist>?,
+        val shows: List<CatalogPlaylist>?,
+        val artists: List<SearchItem>?,
+    )
+
+    private fun launchRefresh() = viewModelScope.launch(Dispatchers.Main) {
 
         if (!container.spotifySignedIn) {
             _state.value = UiState.LoggedOut
@@ -2426,21 +2434,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
         // The library and startup shelves last read, at once, while the session
         // comes up; only online, since offline the page is the downloads.
-        val snapshot = if (offline) null else coroutineScope {
-            val lib = async { readLibrarySnapshot() }
-            val shelves = async { if (_homeShelves.value.isEmpty()) container.startupCache.readHomeShelves() else null }
-            val albums = async { if (_savedAlbums.value.isEmpty()) container.startupCache.readSavedAlbums() else null }
-            val shows = async { if (_savedShows.value.isEmpty()) container.startupCache.readSavedShows() else null }
-            val artists = async { if (_followedArtists.value.isEmpty()) container.startupCache.readFollowedArtists() else null }
-            shelves.await()?.takeIf { it.isNotEmpty() }?.let {
+        val restored = if (offline) null else withContext(Dispatchers.IO) {
+            coroutineScope {
+                val lib = async { readLibrarySnapshot() }
+                val shelves = async { container.startupCache.readHomeShelves() }
+                val albums = async { container.startupCache.readSavedAlbums() }
+                val shows = async { container.startupCache.readSavedShows() }
+                val artists = async { container.startupCache.readFollowedArtists() }
+                StartupRestore(
+                    library = lib.await(),
+                    shelves = shelves.await(),
+                    albums = albums.await(),
+                    shows = shows.await(),
+                    artists = artists.await(),
+                )
+            }
+        }
+        if (restored != null) {
+            restored.shelves?.takeIf { it.isNotEmpty() && _homeShelves.value.isEmpty() }?.let {
                 _homeShelves.value = it
                 homeShelvesSettled.value = true
             }
-            albums.await()?.takeIf { it.isNotEmpty() }?.let { _savedAlbums.value = it }
-            shows.await()?.takeIf { it.isNotEmpty() }?.let { _savedShows.value = it }
-            artists.await()?.takeIf { it.isNotEmpty() }?.let { _followedArtists.value = it }
-            lib.await()
+            restored.albums?.takeIf { it.isNotEmpty() && _savedAlbums.value.isEmpty() }?.let {
+                _savedAlbums.value = it
+            }
+            restored.shows?.takeIf { it.isNotEmpty() && _savedShows.value.isEmpty() }?.let {
+                _savedShows.value = it
+            }
+            restored.artists?.takeIf { it.isNotEmpty() && _followedArtists.value.isEmpty() }?.let {
+                _followedArtists.value = it
+            }
         }
+        val snapshot = restored?.library
         _state.value = snapshot ?: UiState.Connecting
         if (!awaitEngine()) {
             // No session, so Spotify's shelves are not coming from this load.
