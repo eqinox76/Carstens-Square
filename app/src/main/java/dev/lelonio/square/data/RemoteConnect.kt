@@ -127,19 +127,7 @@ object RemoteConnect {
         // this phone it starts playing at once, while the account goes on naming
         // the device it came from until that device lets go. Comparing ids meant
         // the app believed the account and not its own ears.
-        //
-        // With Soloist as this phone's player the engine is parked and always
-        // thinks the music is elsewhere: a moment in which the account named
-        // no device (a seek, a pause) then made the player a remote one, its
-        // bar the account's stale position and its buttons Web API requests.
-        // Soloist says itself whether it is the account's player.
-        val solo = soloist()
-        val elsewhere = if (solo != null) {
-            !dev.lelonio.square.playback.soloist.SoloistEngine.state.value.active &&
-                active.isNotEmpty() && active != solo && active != ownId
-        } else {
-            NativeBridge.playbackElsewhere && active != sdkId
-        }
+        val elsewhere = NativeBridge.playbackElsewhere && active != sdkId
         _elsewhere.value = elsewhere
         val remote = playback?.takeIf { elsewhere }
         if (playingAtOpen == null && remote != null && remote.uri.isNotEmpty()) {
@@ -249,17 +237,8 @@ object RemoteConnect {
         _devices.value = emptyList()
     }
 
-    /**
-     * Soloist's device, when Soloist is this phone's player: then it is "this
-     * phone" in the list, and the Spotify engine's own device, which only
-     * stands behind it for the catalogue, is not offered at all.
-     */
-    private fun soloist(): String? =
-        dev.lelonio.square.playback.soloist.SoloistEngine.deviceId?.takeIf { it == sdkId }
-
     private fun parseDevices(json: String): List<RemoteDevice> {
         val array = JSONArray(json)
-        val hidden = if (soloist() != null) ownId else null
         return (0 until array.length()).map { index ->
             val device = array.getJSONObject(index)
             val id = device.optString("id")
@@ -271,7 +250,7 @@ object RemoteConnect {
                 active = device.optBoolean("active"),
                 isThisPhone = id == ownId || id == sdkId,
             )
-        }.filter { it.id != hidden }
+        }
     }
 
     // --- Commands ---
@@ -285,9 +264,7 @@ object RemoteConnect {
         if (playingAtOpen == false && remote?.deviceId == deviceId && !remote.playing) {
             playingAtOpen = null
             val handler = resumeHereHandler
-            val soloistId = soloist()
-            if (soloistId != null) transferTo(soloistId)
-            else if (handler != null) handler(remote)
+            if (handler != null) handler(remote)
             else NativeBridge.resumeHere(remote.realContext.orEmpty(), remote.uri, remote.positionMs.toInt())
             return
         }
@@ -327,14 +304,6 @@ object RemoteConnect {
      * to give it away.
      */
     fun transferTo(deviceId: String) {
-        // This phone, with Soloist as its player: the playback goes to Soloist,
-        // carried there by the account the way any transfer is.
-        soloist()?.let { soloistId ->
-            if (deviceId == ownId || deviceId == soloistId) {
-                send(soloistId, """{"command":{"endpoint":"transfer","transfer_options":{"restore_paused":"restore"}}}""")
-                return
-            }
-        }
         if (deviceId == ownId) {
             // Coming back here is not a request to the server. A device cannot
             // address a command to itself: it goes out to the access point and
@@ -367,6 +336,48 @@ object RemoteConnect {
         )
     }
 
+    /**
+     * Starts a list of songs on another Connect device as the context's pages.
+     * Used when another device is playing the account and the listener taps a
+     * song in Square. Blocking.
+     */
+    fun playListOn(device: String, uris: List<String>, index: Int, positionMs: Long, source: String? = null): Boolean {
+        if (uris.isEmpty()) return false
+        val tracks = JSONArray().apply { uris.forEach { put(JSONObject().put("uri", it)) } }
+        val name = source ?: LIST_CONTEXT
+        val context = JSONObject()
+            .put("uri", name)
+            .put("url", "context://$name")
+            .put("metadata", JSONObject())
+            .put("pages", JSONArray().put(JSONObject().put("tracks", tracks)))
+        val at = index.coerceIn(uris.indices)
+        val body = JSONObject().put(
+            "command",
+            JSONObject()
+                .put("endpoint", "play")
+                .put("context", context)
+                .put("play_origin", JSONObject().put("feature_identifier", "square").put("feature_version", "1"))
+                .put(
+                    "options",
+                    JSONObject()
+                        .put("skip_to", JSONObject().put("track_index", at).put("track_uri", uris[at]))
+                        .put("seek_to", positionMs)
+                        .put("initially_paused", false)
+                        .put(
+                            "player_options_override",
+                            JSONObject()
+                                .put("shuffling_context", false)
+                                .put("repeating_context", false)
+                                .put("repeating_track", false),
+                        ),
+                ),
+        )
+        android.util.Log.i(TAG, "play on $device: ${uris.size} songs at ${uris[at]}, $positionMs ms")
+        return runCatching {
+            NativeBridge.remoteCommand(device, body.toString())
+        }.onFailure { android.util.Log.w(TAG, "play on $device refused: ${it.message}") }.isSuccess
+    }
+
     private fun command(deviceId: String, endpoint: String) =
         send(deviceId, """{"command":{"endpoint":"$endpoint"}}""")
 
@@ -375,6 +386,7 @@ object RemoteConnect {
             .onFailure { android.util.Log.w(TAG, "command did not reach $deviceId: $body", it) }
     }
 
+    private const val LIST_CONTEXT = "spotify:internal:square"
     private const val TAG = "RemoteConnect"
 }
 

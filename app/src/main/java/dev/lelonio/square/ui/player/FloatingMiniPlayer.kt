@@ -12,8 +12,6 @@
 
 package dev.lelonio.square.ui.player
 
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.foundation.border
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -67,7 +65,6 @@ import com.adamglin.phosphoricons.fill.Play
 import com.adamglin.phosphoricons.fill.SkipForward
 import dev.lelonio.square.R
 import dev.lelonio.square.ui.glass.InteractiveHighlight
-import dev.lelonio.square.ui.glass.ScrollingWaveformSeekBar
 import dev.lelonio.square.ui.components.Artwork
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -220,36 +217,17 @@ fun FloatingMiniPlayer(
                         tint = contentColor,
                         modifier = Modifier.padding(end = 4.dp).size(14.dp),
                     )
-                Text(
-                    text = state.title,
-                    style = androidx.compose.ui.text.lerp(
-                        MaterialTheme.typography.bodyMedium,
-                        MaterialTheme.typography.bodySmall,
-                        fold,
-                    ),
-                    color = contentColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                // Lossless, said where the song is named: the player's
-                // quality button, small.
-                val stream by dev.lelonio.square.playback.StreamQuality.label
-                    .collectAsStateWithLifecycle()
-                if (stream == "FLAC" && remoteLabel == null) {
                     Text(
-                        "FLAC",
-                        fontSize = 9.sp,
-                        lineHeight = 9.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                        color = contentColor.copy(alpha = 0.75f),
+                        text = state.title,
+                        style = androidx.compose.ui.text.lerp(
+                            MaterialTheme.typography.bodyMedium,
+                            MaterialTheme.typography.bodySmall,
+                            fold,
+                        ),
+                        color = contentColor,
                         maxLines = 1,
-                        modifier = Modifier
-                            .padding(start = 6.dp)
-                            .border(1.dp, contentColor.copy(alpha = 0.45f), androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
-                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                        overflow = TextOverflow.Ellipsis,
                     )
-                }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // The DJ choosing, and talking; see DjMark.
@@ -259,13 +237,6 @@ fun FloatingMiniPlayer(
                             fontSize = 9.sp,
                             modifier = Modifier.padding(end = 5.dp),
                         )
-                    }
-                    // In a Jam: whose it is and who is in it, in place of the
-                    // artist, as Spotify's own bar says it.
-                    val jam by dev.lelonio.square.data.Jam.session.collectAsStateWithLifecycle()
-                    val inJam = jam
-                    if (inJam != null && remoteLabel == null) {
-                        JamAvatars(inJam.members, size = 14.dp, modifier = Modifier.padding(end = 5.dp))
                     }
                     if (remoteLabel != null) {
                         Icon(
@@ -278,7 +249,7 @@ fun FloatingMiniPlayer(
                         )
                     }
                     Text(
-                        text = remoteLabel ?: inJam?.let { jamTitle(it) } ?: state.artist,
+                        text = remoteLabel ?: state.artist,
                         style = androidx.compose.ui.text.lerp(
                             MaterialTheme.typography.bodySmall,
                             MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),

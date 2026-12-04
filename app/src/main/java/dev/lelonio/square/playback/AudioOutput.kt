@@ -21,7 +21,6 @@ class AudioOutput {
     private var track: AudioTrack? = null
     private var configuredSampleRate = 0
     private var configuredChannels = 0
-    private var configuredEncoding = AudioFormat.ENCODING_PCM_16BIT
 
     private var writtenFrames = 0L
     private var lastPlaybackHead = 0L
@@ -33,59 +32,6 @@ class AudioOutput {
     /** Where the fade currently is, so a new ramp starts from it. */
     @Volatile
     private var currentGain = 1f
-
-    /**
-     * How far another app has asked this output to step back (a voice note, a
-     * navigation prompt), on top of whatever fade is running: 1 for not at all.
-     */
-    @Volatile
-    private var duckFactor = 1f
-
-    /**
-     * Decibels put on what is written as float (Soloist's music, normalised by
-     * Soloist to Spotify's target): the listener's normalisation amount, as
-     * librespot's pregain is for its own. A limiter keeps the loudest moments
-     * from clipping, as librespot's does. 0 leaves the samples untouched.
-     */
-    @Volatile
-    private var floatGain = 1f
-    private var limiterGain = 1f
-
-    fun setFloatGainDb(db: Float) {
-        floatGain = Math.pow(10.0, db / 20.0).toFloat()
-    }
-
-    /** [floatGain] on [samples] floats, in place, held under full scale. */
-    private fun applyFloatGain(floats: java.nio.FloatBuffer, samples: Int, channels: Int) {
-        val gain = floatGain
-        if (gain == 1f && limiterGain == 1f) return
-        val step = channels.coerceAtLeast(1)
-        var reduction = limiterGain
-        var i = 0
-        while (i + step <= samples) {
-            var peak = 0f
-            for (c in 0 until step) peak = maxOf(peak, kotlin.math.abs(floats.get(i + c) * gain))
-            // At once on a peak, back over a tenth of a second or so.
-            val wanted = if (peak > LIMIT) LIMIT / peak else 1f
-            reduction = if (wanted < reduction) wanted else reduction + (1f - reduction) * LIMITER_RELEASE
-            for (c in 0 until step) floats.put(i + c, floats.get(i + c) * gain * reduction)
-            i += step
-        }
-        limiterGain = if (reduction > 0.9999f) 1f else reduction
-    }
-
-    /**
-     * Lowers the output under another app's sound, or brings it back; the
-     * reverb's room goes down with it. For a player with no engine volume of
-     * its own to lower (Soloist), see AudioFocusController.
-     */
-    fun duck(factor: Float) {
-        val wanted = factor.coerceIn(0f, 1f)
-        if (wanted == duckFactor) return
-        duckFactor = wanted
-        val output = synchronized(this) { track?.takeIf { it.state == AudioTrack.STATE_INITIALIZED } } ?: return
-        runCatching { output.setVolume(currentGain * wanted) }
-    }
 
     /**
      * Whether the sink has been told to play.
@@ -130,8 +76,6 @@ class AudioOutput {
     private val fadeExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
         Thread(task, "SpotFade").apply { isDaemon = true }
     }
-
-
 
     /** Called by the sink when playback begins. */
     @Suppress("unused")
@@ -183,14 +127,6 @@ class AudioOutput {
     }
 
     /**
-     * Takes the reverb off the output mix until playback resumes.
-     *
-     * Not merely muted: the effect is disabled, because an enabled reverb on the
-     * mix processes whatever the phone plays next. Muting the send alone left
-     * the tail of the last few seconds ringing on after the pause, and every
-     * system sound afterwards arriving through it.
-     */
-    /**
      * Called by the player on pause and on resume.
      *
      * The sink's own [start]/[stop] are not enough: librespot keeps the sink
@@ -225,10 +161,6 @@ class AudioOutput {
      * called from the main looper.
      */
     fun fadeOutThen(action: () -> Unit) {
-        fadeOutThen(SKIP_FADE_OUT_MS, action)
-    }
-
-    fun fadeOutThen(durationMs: Long, action: () -> Unit) {
         val output = synchronized(this) {
             track?.takeIf { it.state == AudioTrack.STATE_INITIALIZED }
         }
@@ -238,7 +170,7 @@ class AudioOutput {
         }
         val generation = fadeGeneration.incrementAndGet()
         fadeExecutor.execute {
-            ramp(output, 0f, durationMs, generation)
+            ramp(output, 0f, SKIP_FADE_OUT_MS, generation)
             // Order matters: the gate closes before the buffer is emptied, so
             // nothing can slip back in between the two.
             synchronized(this) {
@@ -248,23 +180,6 @@ class AudioOutput {
                 }
             }
             action()
-        }
-    }
-
-    /** Brings the level back up after a load. */
-    fun fadeIn() {
-        val output = synchronized(this) {
-            track?.takeIf { it.state == AudioTrack.STATE_INITIALIZED }
-        } ?: return
-        val generation = fadeGeneration.incrementAndGet()
-        fadeExecutor.execute {
-            // Whatever arrived while the gate was closing is still old audio.
-            synchronized(this) {
-                if (generation != fadeGeneration.get() || output !== track) return@execute
-                flushBuffered(output, resume = !held)
-                discarding = false
-            }
-            ramp(output, 1f, FADE_IN_MS, generation)
         }
     }
 
@@ -289,8 +204,6 @@ class AudioOutput {
         }
     }
 
-    fun isDiscarding(): Boolean = discarding
-
     fun flushForSeek() {
         synchronized(this) {
             track?.let {
@@ -311,16 +224,6 @@ class AudioOutput {
         ((writtenFrames - playedFrames).coerceAtLeast(0L) * 1000L / configuredSampleRate)
             .coerceAtMost(1500L)
     }
-
-    /**
-     * Media milliseconds currently queued in [AudioTrack] ahead of the speaker.
-     *
-     * In light-effects mode, [AudioTrack] itself applies [speed], so the queued
-     * source frames already represent media time. In Bungee mode, queued frames
-     * are stretched real-time output frames, so scaling by [speed] converts them
-     * back to media milliseconds.
-     */
-    fun bufferedMediaLatencyMs(): Long = bufferedLatencyMs()
 
     // The next writer resets the stretcher before processing this generation.
     private fun resetBufferedPosition() {
@@ -359,7 +262,7 @@ class AudioOutput {
             if (fadeGeneration.get() != generation) return
             val gain = start + (target - start) * step / steps
             currentGain = gain
-            if (runCatching { output.setVolume(gain * duckFactor) }.isFailure) return
+            if (runCatching { output.setVolume(gain) }.isFailure) return
             try {
                 Thread.sleep(durationMs * step / steps - durationMs * (step - 1) / steps)
             } catch (e: InterruptedException) {
@@ -377,26 +280,12 @@ class AudioOutput {
      * @param sizeInBytes bytes to consume from [data]
      */
     @Suppress("unused")
-    /** Microseconds of music taken in, ever (16-bit and float alike): see [takenMs]. */
-    private val takenUs = java.util.concurrent.atomic.AtomicLong(0)
-
-    /**
-     * How much of the song has been handed to this output, in milliseconds:
-     * a clock that runs at the tempo the music is really played at.
-     */
-    fun takenMs(): Double = takenUs.get() / 1000.0
-
     fun write(data: ByteBuffer, sizeInBytes: Int, sampleRate: Int, channels: Int) {
         // Returning rather than blocking: the sink is being told this audio is
         // unwanted, and holding the decoder here would only delay the load that
         // closed the gate in the first place.
         if (discarding) return
-        if (!floatIn) {
-            takenUs.addAndGet(sizeInBytes * 1_000_000L / (sampleRate.toLong() * channels * 2).coerceAtLeast(1))
-            AudioLevel.ofShorts(data.duplicate().order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer(), sizeInBytes / 2)
-        }
-        // 16-bit through the effects: not what a DAC opened bit-perfect is for.
-        HiFi.release()
+        AudioLevel.ofShorts(data.duplicate().order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer(), sizeInBytes / 2)
 
         val (output, generation) = synchronized(this) {
             val output = ensureTrack(sampleRate, channels) ?: return
@@ -406,105 +295,6 @@ class AudioOutput {
 
         equalizer.apply(data, sizeInBytes, channels, sampleRate)
         writeAll(output, data, sizeInBytes, generation)
-    }
-
-    /** True when the equalizer is inactive so lossless float audio passes untouched. */
-    private fun effectsNeutral(): Boolean = !equalizer.isActive
-
-    /**
-     * Interleaved little-endian 32-bit float, as Soloist decodes lossless
-     * FLAC (up to 24-bit).
-     *
-     * With every effect neutral it goes out as it is: a float track, or, with
-     * a USB DAC that takes it, the format the DAC is opened in bit-perfect
-     * ([HiFi]), so Android neither mixes nor resamples it. With any effect on,
-     * the sound is reworked anyway and goes through the same 16-bit chain as
-     * everything else.
-     */
-    /** Set while [writeFloat] hands its samples on to [write], so they are counted once. */
-    @Volatile
-    private var floatIn = false
-
-    fun writeFloat(data: ByteBuffer, sizeInBytes: Int, sampleRate: Int, channels: Int) {
-        if (discarding) return
-        takenUs.addAndGet(sizeInBytes * 1_000_000L / (sampleRate.toLong() * channels * 4).coerceAtLeast(1))
-        val samples = sizeInBytes / 4
-        // A view of its own: the caller's buffer keeps the byte order it had.
-        val floats = data.duplicate().order(java.nio.ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
-        applyFloatGain(floats, samples, channels)
-        AudioLevel.ofFloats(floats, samples)
-
-        val neutral = effectsNeutral()
-        if (neutral != wasNeutral) {
-            wasNeutral = neutral
-            android.util.Log.i(
-                TAG,
-                if (neutral) "lossless path: as decoded" else "lossless path off: equaliser ${equalizer.isActive}",
-            )
-        }
-        if (!neutral) {
-            HiFi.release()
-            val out = scratch(samples * 2)
-            for (i in 0 until samples) {
-                out.putShort((floats.get(i) * 32767f).coerceIn(-32768f, 32767f).toInt().toShort())
-            }
-            out.flip()
-            floatIn = true
-            try {
-                write(out, samples * 2, sampleRate, channels)
-            } finally {
-                floatIn = false
-            }
-            return
-        }
-
-        val encoding = HiFi.encodingFor(sampleRate, channels)
-        val (output, generation) = synchronized(this) {
-            val output = ensureTrack(sampleRate, channels, encoding) ?: return
-            output to bufferGeneration
-        }
-        if (voice) leaveVoice()
-        when (encoding) {
-            AudioFormat.ENCODING_PCM_FLOAT -> writeAll(output, data, sizeInBytes, generation)
-            AudioFormat.ENCODING_PCM_32BIT -> {
-                val out = scratch(samples * 4)
-                for (i in 0 until samples) {
-                    out.putInt((floats.get(i).toDouble() * 2147483647.0).coerceIn(-2147483648.0, 2147483647.0).toInt())
-                }
-                out.flip()
-                writeAll(output, out, samples * 4, generation)
-            }
-            AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
-                val out = scratch(samples * 3)
-                for (i in 0 until samples) {
-                    val v = (floats.get(i) * 8388607f).coerceIn(-8388608f, 8388607f).toInt()
-                    out.put(v.toByte()).put((v shr 8).toByte()).put((v shr 16).toByte())
-                }
-                out.flip()
-                writeAll(output, out, samples * 3, generation)
-            }
-            else -> {
-                val out = scratch(samples * 2)
-                for (i in 0 until samples) {
-                    out.putShort((floats.get(i) * 32767f).coerceIn(-32768f, 32767f).toInt().toShort())
-                }
-                out.flip()
-                writeAll(output, out, samples * 2, generation)
-            }
-        }
-    }
-
-    private var wasNeutral: Boolean? = null
-
-    private var scratchBuffer: ByteBuffer? = null
-
-    private fun scratch(bytes: Int): ByteBuffer {
-        val current = scratchBuffer
-        val buffer = if (current != null && current.capacity() >= bytes) current else {
-            ByteBuffer.allocateDirect(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).also { scratchBuffer = it }
-        }
-        buffer.clear()
-        return buffer
     }
 
     /**
@@ -523,7 +313,7 @@ class AudioOutput {
             val output = ensureTrack(sampleRate, channels) ?: return
             output to bufferGeneration
         }
-        if (!voice) enterVoice(output)
+        if (!voice) enterVoice()
         dev.lelonio.square.backend.spotify.SpotifyDj.hear(data, sizeInBytes)
         // The one thing the voice does go through: the curve is about the
         // headphones, not the music, and a voice on them needs it as much.
@@ -535,7 +325,7 @@ class AudioOutput {
     @Volatile
     private var voice = false
 
-    private fun enterVoice(output: AudioTrack) {
+    private fun enterVoice() {
         voice = true
         dev.lelonio.square.backend.spotify.SpotifyDj.setSpeaking(true)
     }
@@ -551,7 +341,7 @@ class AudioOutput {
     private fun writeAll(output: AudioTrack, buffer: ByteBuffer, sizeInBytes: Int, generation: Long) {
         val bytesPerFrame = synchronized(this) {
             if (output !== track || generation != bufferGeneration || discarding) return
-            configuredChannels * bytesPerSample(configuredEncoding)
+            configuredChannels * 2
         }
         var written = 0
         while (written < sizeInBytes && generation == bufferGeneration && !discarding) {
@@ -565,12 +355,6 @@ class AudioOutput {
             }
             written += result
         }
-    }
-
-    private fun bytesPerSample(encoding: Int): Int = when (encoding) {
-        AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_32BIT -> 4
-        AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
-        else -> 2
     }
 
     fun release() {
@@ -589,16 +373,11 @@ class AudioOutput {
     }
 
     /** Rebuilds the track when the stream format changes, otherwise reuses it. */
-    private fun ensureTrack(
-        sampleRate: Int,
-        channels: Int,
-        encoding: Int = AudioFormat.ENCODING_PCM_16BIT,
-    ): AudioTrack? {
+    private fun ensureTrack(sampleRate: Int, channels: Int): AudioTrack? {
         val existing = track
         if (existing != null &&
             configuredSampleRate == sampleRate &&
-            configuredChannels == channels &&
-            configuredEncoding == encoding
+            configuredChannels == channels
         ) {
             return existing
         }
@@ -618,7 +397,7 @@ class AudioOutput {
         val minBuffer = AudioTrack.getMinBufferSize(
             sampleRate,
             channelMask,
-            encoding,
+            AudioFormat.ENCODING_PCM_16BIT,
         )
         if (minBuffer <= 0) {
             android.util.Log.e(TAG, "unsupported output format: $sampleRate Hz, $channels ch")
@@ -631,7 +410,7 @@ class AudioOutput {
         // and decoding competes with the UI and the network on a phone. Sizing for at least
         // 500 ms ensures that UI garbage collection (GC) or Compose frame animation bursts
         // will never cause audible dropouts or buffer starvation.
-        val bytesPerMs = sampleRate * channels * bytesPerSample(encoding) / 1000
+        val bytesPerMs = sampleRate * channels * 2 / 1000
         val minBuffer500ms = bytesPerMs * 500
         val bufferSize = maxOf(minBuffer * BUFFER_MULTIPLIER, minBuffer500ms)
 
@@ -644,7 +423,7 @@ class AudioOutput {
             )
             .setAudioFormat(
                 AudioFormat.Builder()
-                    .setEncoding(encoding)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(sampleRate)
                     .setChannelMask(channelMask)
                     .build(),
@@ -662,7 +441,7 @@ class AudioOutput {
 
         android.util.Log.i(
             TAG,
-            "AudioTrack ready: $sampleRate Hz, $channels ch, encoding $encoding, buffer ${bufferSize}B " +
+            "AudioTrack ready: $sampleRate Hz, $channels ch, buffer ${bufferSize}B " +
                 "(min ${minBuffer}B)",
         )
 
@@ -680,17 +459,10 @@ class AudioOutput {
         track = created
         configuredSampleRate = sampleRate
         configuredChannels = channels
-        configuredEncoding = encoding
         return created
     }
 
     private companion object {
-        /** Where the limiter holds the music: half a decibel under full scale. */
-        const val LIMIT = 0.944f
-
-        /** How far back to no reduction each frame: about a tenth of a second at 44.1 kHz. */
-        const val LIMITER_RELEASE = 0.0002f
-
         const val TAG = "SpotAudio"
         const val BUFFER_MULTIPLIER = 4
 

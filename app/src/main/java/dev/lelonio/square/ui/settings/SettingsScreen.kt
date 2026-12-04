@@ -24,7 +24,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,7 +70,6 @@ import com.adamglin.phosphoricons.regular.Equalizer
 import com.adamglin.phosphoricons.regular.SlidersHorizontal
 import com.adamglin.phosphoricons.regular.Info
 import com.adamglin.phosphoricons.regular.DownloadSimple
-import androidx.compose.ui.res.pluralStringResource
 import dev.lelonio.square.ui.glass.shapes.ContinuousCapsule
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
@@ -84,14 +82,12 @@ import com.adamglin.phosphoricons.regular.DeviceMobile
 import com.adamglin.phosphoricons.regular.Moon
 import com.adamglin.phosphoricons.regular.CircleHalf
 import com.adamglin.phosphoricons.regular.Sun
-import com.adamglin.phosphoricons.regular.Package
 import com.adamglin.phosphoricons.regular.FilmStrip
 import com.adamglin.phosphoricons.regular.Repeat
 import com.adamglin.phosphoricons.regular.Scissors
 import com.adamglin.phosphoricons.regular.WifiHigh
 import com.adamglin.phosphoricons.regular.Heart
 import com.adamglin.phosphoricons.regular.AirplaneTilt
-import com.adamglin.phosphoricons.regular.HardDrives
 import com.adamglin.phosphoricons.regular.Key
 import com.adamglin.phosphoricons.regular.ArrowClockwise
 import com.adamglin.phosphoricons.regular.Image
@@ -386,11 +382,6 @@ fun SettingsScreen(
                     modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 14.dp),
                 )
             }
-        }
-
-        if (shown == SettingsPage.Playback && "sound" in openGroups &&
-            dev.lelonio.square.playback.soloist.SoloistRuntime.isSupported(context)) groupItem("engine", Group.SOUND) {
-            EngineSection()
         }
 
         // What is kept on the phone. Under Playback rather than Account: it is
@@ -1231,92 +1222,6 @@ private fun PageRow(title: String, summary: String, onClick: () -> Unit) {
 }
 
 /**
- * Which file the engine asks Spotify for.
- *
- * The three fixed steps are the ones the account is offered, and there is no
- * fourth: this client is served Ogg Vorbis at 320 kbps and below, never a
- * lossless file, so a "lossless" row would be a promise nothing can keep.
- */
-/**
- * Which player plays Spotify: librespot, or Spotify's own Soloist.
- *
- * librespot needs nothing and is what downloads go through. Soloist needs
- * three things a listener does once, shown here as steps: their own key from
- * Spotify's developer dashboard, the binary from Spotify's CDN, and a sign-in
- * from the Spotify app, which sees "Square" on the network. Signed in, Soloist
- * becomes the engine.
- */
-@Composable
-private fun EngineSection() {
-    val soloist = rememberSoloistSetup()
-    // Soloist's three steps, a screen each, over the settings: opened by
-    // choosing it while it is not set up yet, or from its row afterwards.
-    var guide by remember { mutableStateOf(false) }
-    if (guide) dev.lelonio.square.ui.onboarding.SoloistGuide(onClose = { guide = false })
-    val ready = soloist.savedKey.isNotEmpty() && soloist.installed && soloist.signedIn
-
-    Section(stringResource(R.string.engine)) {
-        ChoiceRow(stringResource(R.string.engine_librespot), selected = !soloist.chosen) { soloist.choose(false) }
-        RowDivider()
-        ChoiceRow(stringResource(R.string.engine_soloist), selected = soloist.chosen) {
-            soloist.choose(true)
-            if (!ready) guide = true
-        }
-        RowDivider()
-        Text(
-            stringResource(R.string.engine_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = InkDim,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-        )
-        if (!soloist.chosen) return@Section
-
-        // Given up on for now: said, with the way back.
-        soloist.failed?.let { reason ->
-            RowDivider()
-            Text(
-                stringResource(R.string.soloist_failed, reason),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-            )
-            RowDivider()
-            ActionRow(stringResource(R.string.soloist_retry), destructive = false) { soloist.choose(true) }
-        }
-
-        // Where it is, in a line, and the steps again from here.
-        RowDivider()
-        Text(
-            when {
-                ready -> soloistAccountStatus(soloist)
-                soloist.savedKey.isEmpty() -> stringResource(R.string.soloist_key_note)
-                !soloist.installed -> soloistDownloadStatus(soloist)
-                else -> soloistAccountStatus(soloist)
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = InkDim,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-        )
-        if (ready) {
-            Text(
-                soloistDownloadStatus(soloist),
-                style = MaterialTheme.typography.bodySmall,
-                color = InkDim,
-                modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 12.dp),
-            )
-        }
-        RowDivider()
-        ActionRow(stringResource(R.string.soloist_setup), destructive = false, icon = PhosphorIcons.Regular.ArrowUpRight) {
-            guide = true
-        }
-        if (soloist.installed && soloist.download !is dev.lelonio.square.playback.soloist.SoloistDownload.Progress.Running) {
-            RowDivider()
-            ActionRow(stringResource(R.string.soloist_check_update), destructive = false, onClick = soloist.fetch)
-        }
-    }
-}
-
-/**
  * The looping clip, on or off for everything.
  *
  * Off is not only "do not draw it": no clip is fetched at all, so a listener who
@@ -2090,10 +1995,6 @@ private val LICENCES = listOf(
     "Coil" to "Apache-2.0",
     "Spicy Lyrics" to "AGPL-3.0",
     "OkHttp / Retrofit" to "Apache-2.0",
-    // Soloist's runtime: Debian's glibc 2.41-12+deb13u5, patched as
-    // soloist/README.md in the source repository describes.
-    "GNU C Library (modified, for Soloist)" to "LGPL-2.1-or-later",
-    "libgcc_s, libatomic (for Soloist)" to "GPL-3.0 with GCC Runtime Library Exception",
 )
 
 private const val GITHUB_USER = "Lelonio"

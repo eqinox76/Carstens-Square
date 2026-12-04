@@ -14,8 +14,6 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class PreferencesStore(context: Context) {
 
-    private val appContext: Context = context.applicationContext
-
     private val prefs = context.applicationContext
         .getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
 
@@ -228,8 +226,8 @@ class PreferencesStore(context: Context) {
 
     /**
      * How loud songs are brought to: decibels over Spotify's own target
-     * (-14 LUFS), the same on both engines, or [Normalisation.OFF] for each
-     * song as it was mastered, one loud and the next quiet.
+     * (-14 LUFS), or [Normalisation.OFF] for each song as it was mastered, one
+     * loud and the next quiet.
      */
     val normalisationDb: StateFlow<Int> = _normalisationDb.asStateFlow()
 
@@ -296,7 +294,6 @@ class PreferencesStore(context: Context) {
         runCatching {
             dev.lelonio.square.nativecore.NativeBridge.setSkipFade(skipFadeMs())
         }
-        runCatching { dev.lelonio.square.playback.soloist.SoloistEngine.writeDissolves(appContext) }
     }
 
     /** What the engine and the other source are told, in milliseconds. */

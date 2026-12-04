@@ -1,16 +1,12 @@
 package dev.lelonio.square.ui.onboarding
 
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -21,9 +17,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.requiredSize
@@ -39,11 +33,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,8 +63,7 @@ import dev.lelonio.square.ui.theme.LocalInkOverride
 import dev.lelonio.square.ui.theme.LocalLightTheme
 
 /*
- * What the setup is drawn with: the first question, the guide and Soloist's
- * steps.
+ * What the setup is drawn with: the welcome guide.
  *
  * The app's own material, the way its chrome is made. A dark ground with the
  * app's mark large on it and one slow light, and over it a single sheet of
@@ -88,7 +78,7 @@ import dev.lelonio.square.ui.theme.LocalLightTheme
  */
 
 /** What the setup's glass refracts: the ground under the sheet. Set by [SetupScaffold]. */
-internal val LocalSetupBackdrop = compositionLocalOf<Backdrop> { emptyBackdrop() }
+private val LocalSetupBackdrop = compositionLocalOf<Backdrop> { emptyBackdrop() }
 
 /**
  * The page every screen of the setup is laid on.
@@ -483,7 +473,7 @@ internal fun DoneRow(label: String) {
 
 /** Where in the steps this is: a short line for the one shown, dots for the rest. */
 @Composable
-internal fun StepDots(count: Int, current: Int) {
+private fun StepDots(count: Int, current: Int) {
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -542,8 +532,6 @@ internal fun ListDivider() {
     )
 }
 
-/** The sheet's own inner margin, for content laid out to its edges. */
-internal val PAGE_MARGIN = 0.dp // the page pads its steps itself
 private val PAGE_PAD = 24.dp
 private val TOP_BAR = 60.dp
 private val GroupShape = RoundedCornerShape(16.dp)

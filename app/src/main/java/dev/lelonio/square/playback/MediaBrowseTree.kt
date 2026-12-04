@@ -20,16 +20,13 @@ import dev.lelonio.square.R
 import dev.lelonio.square.SquareApplication
 import dev.lelonio.square.data.Catalog
 import dev.lelonio.square.data.CatalogTrack
-import dev.lelonio.square.data.toCatalogTrack
 import dev.lelonio.square.nativecore.NativeBridge
 import dev.lelonio.square.ui.EXTRA_CONTEXT_LABEL
 import dev.lelonio.square.ui.EXTRA_CONTEXT_ORDERED
 import dev.lelonio.square.ui.EXTRA_CONTEXT_URI
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -224,7 +221,6 @@ class MediaBrowseTree(
                 return scope.future {
                     try {
                         if (player is LibrespotPlayer) player.cycleShuffle()
-                        else if (player is dev.lelonio.square.playback.soloist.SoloistPlayer) player.cycleShuffle()
                         else player.shuffleModeEnabled = !player.shuffleModeEnabled
                         SessionResult(SessionResult.RESULT_SUCCESS)
                     } catch (e: Exception) {

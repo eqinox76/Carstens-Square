@@ -424,7 +424,6 @@ class SpotifyBackend(private val container: SquareApplication) : MusicBackend {
             host.looper,
             queue,
             audioOutput::fadeOutThen,
-            audioOutput::fadeIn,
             dissolves = {
                 (host.context.applicationContext as? dev.lelonio.square.SquareApplication)
                     ?.preferences?.skipFadeMs()?.let { it > 0 } ?: false

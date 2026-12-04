@@ -1,10 +1,5 @@
 package dev.lelonio.square.ui.onboarding
 
-import dev.lelonio.square.ui.glass.pressable
-import com.adamglin.phosphoricons.regular.CheckCircle
-import com.adamglin.phosphoricons.regular.Circle
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.foundation.layout.size
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -13,18 +8,13 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -44,25 +34,16 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.adamglin.PhosphorIcons
-import androidx.compose.material3.Icon
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.animation.animateContentSize
-import com.adamglin.phosphoricons.regular.Check
-import com.adamglin.phosphoricons.regular.CaretRight
+import com.adamglin.phosphoricons.Fill
 import com.adamglin.phosphoricons.Regular
+import com.adamglin.phosphoricons.fill.SpotifyLogo
 import com.adamglin.phosphoricons.regular.ArrowLeft
 import com.adamglin.phosphoricons.regular.ArrowUpRight
-import com.adamglin.phosphoricons.Fill
-import com.adamglin.phosphoricons.fill.SpotifyLogo
+import com.adamglin.phosphoricons.regular.CheckCircle
 import com.adamglin.phosphoricons.regular.Code
 import com.adamglin.phosphoricons.regular.Key
-import com.adamglin.phosphoricons.regular.Waveform
-import com.adamglin.phosphoricons.regular.DownloadSimple
-import com.adamglin.phosphoricons.regular.Devices
 import dev.lelonio.square.R
 import dev.lelonio.square.ui.MainViewModel
-import dev.lelonio.square.ui.components.AppGlyph
-import dev.lelonio.square.ui.components.FilterChip
 import dev.lelonio.square.ui.components.SquareWordmark
 import dev.lelonio.square.ui.theme.Ink
 import dev.lelonio.square.ui.theme.InkDim
@@ -99,23 +80,8 @@ fun OnboardingScreen(
 ) {
     var step by remember { mutableIntStateOf(0) }
     val loggedIn = state is MainViewModel.UiState.Ready
-    // The engine page only where Soloist runs (arm64).
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val engine = remember { dev.lelonio.square.playback.soloist.SoloistRuntime.isSupported(context) }
-    val soloist = dev.lelonio.square.ui.settings.rememberSoloistSetup()
-    // Soloist chosen: its three steps follow the choice, one page each.
-    val pages = buildList {
-        add(Page.WELCOME); add(Page.LOG_IN); add(Page.DASHBOARD); add(Page.CLIENT_ID)
-        if (engine) {
-            add(Page.ENGINE)
-            if (soloist.chosen) { add(Page.SOLOIST_KEY); add(Page.SOLOIST_DOWNLOAD); add(Page.SOLOIST_SIGN_IN) }
-        }
-        add(Page.DONE)
-    }
+    val pages = listOf(Page.WELCOME, Page.LOG_IN, Page.DASHBOARD, Page.CLIENT_ID, Page.DONE)
     val last = pages.lastIndex
-    val current = pages[step.coerceIn(0, last)]
-    // A Soloist step moves on once it is done; until then the way on waits.
-    val stepDone = soloistStepDone(current, soloist)
 
     SetupScaffold(
         top = {
@@ -131,7 +97,6 @@ fun OnboardingScreen(
         primary = {
             PrimaryButton(
                 stringResource(if (step == last) R.string.onboarding_start else R.string.next_step),
-                enabled = stepDone,
                 onClick = { if (step == last) onFinish() else step++ },
             )
         },
@@ -159,10 +124,6 @@ fun OnboardingScreen(
                     )
                     Page.DASHBOARD -> Dashboard(redirectUri = webApi.redirectUri)
                     Page.CLIENT_ID -> ClientId(webApi, onClientIdChange, onConnectWebApi)
-                    Page.ENGINE -> Engine(soloist)
-                    Page.SOLOIST_KEY -> SoloistKeyStep(soloist)
-                    Page.SOLOIST_DOWNLOAD -> SoloistDownloadStep(soloist)
-                    Page.SOLOIST_SIGN_IN -> SoloistSignInStep(soloist, onDone = { if (step < last) step++ })
                     Page.DONE -> Done()
                 }
             }
@@ -170,16 +131,8 @@ fun OnboardingScreen(
     }
 }
 
-/** The guide's pages, in order; the Soloist ones only when it is chosen. */
-internal enum class Page { WELCOME, LOG_IN, DASHBOARD, CLIENT_ID, ENGINE, SOLOIST_KEY, SOLOIST_DOWNLOAD, SOLOIST_SIGN_IN, DONE }
-
-/** Whether a Soloist step is done, so the way on opens; any other page always is. */
-internal fun soloistStepDone(page: Page, soloist: dev.lelonio.square.ui.settings.SoloistSetupUi): Boolean = when (page) {
-    Page.SOLOIST_KEY -> soloist.savedKey.isNotEmpty()
-    Page.SOLOIST_DOWNLOAD -> soloist.installed
-    Page.SOLOIST_SIGN_IN -> soloist.signedIn
-    else -> true
-}
+/** The guide's pages, in order. */
+private enum class Page { WELCOME, LOG_IN, DASHBOARD, CLIENT_ID, DONE }
 
 /** The steps that are work, as the header counts them: the first and last are not. */
 private const val WORK_STEPS = 3
@@ -339,215 +292,6 @@ private fun ClientId(
         Note(stringResource(R.string.onboarding_paste_error))
     }
 }
-
-/**
- * Which player plays the music: librespot, ready as it is, or Spotify's own
- * Soloist, which asks for a key, a download and one sign-in. Optional, and
- * the default needs nothing; the same steps are in the settings for later.
- */
-@Composable
-private fun Engine(soloist: dev.lelonio.square.ui.settings.SoloistSetupUi) {
-    StepHeader(stringResource(R.string.engine), stringResource(R.string.onboarding_optional), PhosphorIcons.Regular.Waveform)
-    ProseText(stringResource(R.string.onboarding_engine_intro))
-
-    Column(
-        Modifier.padding(top = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        EngineCard(
-            title = stringResource(R.string.engine_librespot),
-            detail = stringResource(R.string.onboarding_engine_librespot),
-            selected = !soloist.chosen,
-            onClick = { soloist.choose(false) },
-        )
-        EngineCard(
-            title = stringResource(R.string.engine_soloist),
-            detail = stringResource(R.string.onboarding_engine_soloist),
-            selected = soloist.chosen,
-            onClick = { soloist.choose(true) },
-        )
-    }
-    if (!soloist.chosen) Note(stringResource(R.string.onboarding_engine_later))
-}
-
-/** Soloist's steps, one page each, in the guide and from the settings. */
-@Composable
-internal fun SoloistKeyStep(soloist: dev.lelonio.square.ui.settings.SoloistSetupUi) {
-    val uriHandler = LocalUriHandler.current
-    val clipboard = LocalClipboardManager.current
-    val context = androidx.compose.ui.platform.LocalContext.current
-    var draft by remember(soloist.savedKey) { mutableStateOf(soloist.savedKey) }
-
-    StepHeader(stringResource(R.string.soloist_step_key), stringResource(R.string.onboarding_step_of, 1, 3), PhosphorIcons.Regular.Key)
-    ProseText(stringResource(R.string.soloist_key_note))
-    CardButton(
-        title = stringResource(R.string.soloist_get_key),
-        detail = dev.lelonio.square.ui.settings.SOLOIST_KEY_PAGE.removePrefix("https://"),
-        icon = PhosphorIcons.Regular.ArrowUpRight,
-        onClick = { openOrCopy(uriHandler, clipboard, context, dev.lelonio.square.ui.settings.SOLOIST_KEY_PAGE) },
-        modifier = Modifier.padding(top = 18.dp),
-    )
-    OutlinedTextField(
-        value = draft,
-        onValueChange = { draft = it },
-        label = { Text(stringResource(R.string.soloist_key)) },
-        singleLine = true,
-        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-        shape = RoundedCornerShape(20.dp),
-        colors = guideFieldColors(),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 14.dp),
-    )
-    if (draft.trim() != soloist.savedKey && draft.isNotBlank()) {
-        SecondaryButton(
-            stringResource(R.string.save),
-            onClick = { soloist.saveKey(draft) },
-            modifier = Modifier.padding(top = 12.dp),
-        )
-    } else if (soloist.savedKey.isNotEmpty()) {
-        Spacer(Modifier.height(16.dp))
-        DoneRow(stringResource(R.string.onboarding_engine_key_saved))
-    }
-}
-
-@Composable
-internal fun SoloistDownloadStep(soloist: dev.lelonio.square.ui.settings.SoloistSetupUi) {
-    // Started on arriving here: the page is the download.
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        if (!soloist.installed && soloist.download !is dev.lelonio.square.playback.soloist.SoloistDownload.Progress.Running) {
-            soloist.fetch()
-        }
-    }
-    StepHeader(stringResource(R.string.soloist_step_download), stringResource(R.string.onboarding_step_of, 2, 3), PhosphorIcons.Regular.DownloadSimple)
-    ProseText(stringResource(R.string.soloist_download_note))
-    Column(
-        Modifier
-            .padding(top = 18.dp)
-            .fillMaxWidth()
-            .setupCard()
-            .padding(18.dp),
-    ) {
-        Text(
-            dev.lelonio.square.ui.settings.soloistDownloadStatus(soloist),
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (soloist.download is dev.lelonio.square.playback.soloist.SoloistDownload.Progress.Failed) {
-                MaterialTheme.colorScheme.error
-            } else {
-                Prose
-            },
-        )
-        dev.lelonio.square.ui.settings.SoloistDownloadBar(
-            soloist.download,
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp),
-        )
-        when {
-            soloist.download is dev.lelonio.square.playback.soloist.SoloistDownload.Progress.Running -> Unit
-            soloist.installed -> {
-                Spacer(Modifier.height(14.dp))
-                DoneRow(stringResource(R.string.soloist_downloaded))
-            }
-            else -> SecondaryButton(
-                stringResource(R.string.soloist_download),
-                onClick = soloist.fetch,
-                modifier = Modifier.padding(top = 12.dp),
-            )
-        }
-    }
-}
-
-@Composable
-internal fun SoloistSignInStep(soloist: dev.lelonio.square.ui.settings.SoloistSetupUi, onDone: () -> Unit) {
-    // Signed in from the Spotify app, wherever the listener is: on by itself.
-    androidx.compose.runtime.LaunchedEffect(soloist.signedIn) {
-        if (soloist.signedIn) {
-            kotlinx.coroutines.delay(900)
-            onDone()
-        }
-    }
-    StepHeader(stringResource(R.string.soloist_step_account), stringResource(R.string.onboarding_step_of, 3, 3), PhosphorIcons.Regular.Devices)
-    ProseText(dev.lelonio.square.ui.settings.soloistAccountStatus(soloist))
-    Row(
-        Modifier
-            .padding(top = 18.dp)
-            .fillMaxWidth()
-            .setupCard()
-            .padding(18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (soloist.signedIn) {
-            DoneRow(stringResource(R.string.onboarding_engine_ready))
-        } else {
-            androidx.compose.material3.CircularProgressIndicator(
-                strokeWidth = 2.dp,
-                color = Ink,
-                modifier = Modifier.size(20.dp),
-            )
-            Text(
-                stringResource(R.string.engine_soloist),
-                style = MaterialTheme.typography.titleMedium,
-                color = Ink,
-                modifier = Modifier.padding(start = 14.dp),
-            )
-        }
-    }
-    soloist.error?.takeIf { !soloist.signedIn }?.let {
-        Text(
-            stringResource(R.string.soloist_error, it),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(top = 10.dp),
-        )
-    }
-}
-
-/** One of the two engines, as a card that is picked by tapping it. */
-@Composable
-private fun EngineCard(title: String, detail: String, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .pressable(onClick, pressedScale = 0.98f)
-            .fillMaxWidth()
-            .setupCard()
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleMedium,
-                color = Ink,
-            )
-            Text(
-                detail,
-                style = MaterialTheme.typography.bodyMedium,
-                color = InkDim,
-                modifier = Modifier.padding(top = 3.dp),
-            )
-        }
-        androidx.compose.material3.Icon(
-            if (selected) PhosphorIcons.Regular.CheckCircle else PhosphorIcons.Regular.Circle,
-            contentDescription = null,
-            tint = if (selected) Ink else InkDim,
-            modifier = Modifier
-                .padding(start = 12.dp)
-                .size(24.dp),
-        )
-    }
-}
-
-@Composable
-private fun guideFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = Ink,
-    unfocusedTextColor = Ink,
-    focusedBorderColor = Ink,
-    unfocusedBorderColor = Ink.copy(alpha = 0.22f),
-    focusedLabelColor = Ink,
-    unfocusedLabelColor = InkDim,
-    cursorColor = Ink,
-)
 
 @Composable
 private fun Done() {

@@ -3,19 +3,15 @@ package dev.lelonio.square.ui.player
 import dev.lelonio.square.ui.components.GlassChoiceMenu
 import dev.lelonio.square.ui.components.copyFrame
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -56,7 +52,6 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import dev.lelonio.square.ui.components.mixRing
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.animation.animateColorAsState
@@ -68,7 +63,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -89,12 +83,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onPlaced
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,9 +100,7 @@ import kotlinx.coroutines.withContext
 import dev.lelonio.square.backend.spotify.panelAt
 import androidx.core.graphics.scale
 import dev.lelonio.square.ui.glass.pressable
-import dev.lelonio.square.ui.glass.LocalGlassEffectConfig
 import dev.lelonio.square.ui.glass.backdrop.Backdrop
-import dev.lelonio.square.ui.glass.liquidGlass
 import dev.lelonio.square.ui.glass.backdrop.backdrops.layerBackdrop
 import dev.lelonio.square.ui.glass.backdrop.backdrops.rememberCombinedBackdrop
 import dev.lelonio.square.ui.glass.backdrop.backdrops.rememberLayerBackdrop
@@ -123,7 +112,6 @@ import dev.lelonio.square.ui.glass.LiquidButton
 import dev.lelonio.square.ui.library.formatDuration
 import dev.lelonio.square.ui.theme.softShadow
 import com.adamglin.phosphoricons.regular.MonitorPlay
-import com.adamglin.phosphoricons.regular.Gauge
 import com.adamglin.phosphoricons.regular.MusicNotes
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.regular.DeviceRotate
@@ -136,7 +124,6 @@ import com.adamglin.phosphoricons.fill.TextAa
 import com.adamglin.phosphoricons.regular.TextAa
 import com.adamglin.phosphoricons.fill.Heart
 import com.adamglin.phosphoricons.fill.Pause
-import com.adamglin.phosphoricons.fill.MicrophoneStage
 import com.adamglin.phosphoricons.fill.Play
 import com.adamglin.phosphoricons.fill.SkipBack
 import com.adamglin.phosphoricons.fill.SkipForward
@@ -151,7 +138,6 @@ import com.adamglin.phosphoricons.regular.Repeat
 import com.adamglin.phosphoricons.regular.RepeatOnce
 import com.adamglin.phosphoricons.regular.Sparkle
 import com.adamglin.phosphoricons.regular.Shuffle
-import com.adamglin.phosphoricons.regular.TextAlignLeft
 import kotlin.math.abs
 
 /**
@@ -1521,7 +1507,7 @@ fun PlayerScreen(
                                 }
                             }
                         }
-                        // What Soloist streams the song as, and the button that
+                        // What the engine streams the song as, and the button that
                         // picks it. In the video button's place, the row being
                         // centred, and beside it when the song has a video too.
                         val streamLabel by dev.lelonio.square.playback.StreamQuality.label
@@ -1785,11 +1771,8 @@ fun PlayerScreen(
             }
         }
 
-        // The stream quality, picked from the button by the title: Soloist's
-        // levels while Soloist plays, librespot's while librespot does.
+        // The stream quality, picked from the button by the title.
         val qualityContext = androidx.compose.ui.platform.LocalContext.current
-        val soloistInFront by dev.lelonio.square.playback.StreamQuality.soloistInFront
-            .collectAsStateWithLifecycle()
         GlassChoiceMenu(
             visible = qualityOpen,
             anchor = qualityAnchor,
@@ -1798,40 +1781,19 @@ fun PlayerScreen(
             trigger = qualityTrigger,
             width = 240.dp,
         ) {
-            if (soloistInFront) {
-                val currentQuality = dev.lelonio.square.playback.soloist.SoloistEngine.quality(qualityContext)
-                listOf(
-                    5 to R.string.stream_quality_lossless,
-                    4 to R.string.stream_quality_very_high,
-                    3 to R.string.stream_quality_high,
-                    2 to R.string.stream_quality_normal,
-                ).forEach { (level, name) ->
-                    dev.lelonio.square.ui.components.GlassMenuItem(
-                        stringResource(name),
-                        selected = level == currentQuality,
-                        onClick = {
-                            qualityOpen = false
-                            if (level != currentQuality) {
-                                dev.lelonio.square.playback.soloist.SoloistEngine.setQuality(qualityContext, level)
-                            }
-                        },
-                    )
-                }
-            } else {
-                val store = remember(qualityContext) {
-                    (qualityContext.applicationContext as dev.lelonio.square.SquareApplication).quality
-                }
-                val chosen by store.quality.collectAsStateWithLifecycle()
-                dev.lelonio.square.data.Quality.entries.forEach { quality ->
-                    dev.lelonio.square.ui.components.GlassMenuItem(
-                        stringResource(quality.label),
-                        selected = quality == chosen,
-                        onClick = {
-                            qualityOpen = false
-                            if (quality != chosen) store.set(quality)
-                        },
-                    )
-                }
+            val store = remember(qualityContext) {
+                (qualityContext.applicationContext as dev.lelonio.square.SquareApplication).quality
+            }
+            val chosen by store.quality.collectAsStateWithLifecycle()
+            dev.lelonio.square.data.Quality.entries.forEach { quality ->
+                dev.lelonio.square.ui.components.GlassMenuItem(
+                    stringResource(quality.label),
+                    selected = quality == chosen,
+                    onClick = {
+                        qualityOpen = false
+                        if (quality != chosen) store.set(quality)
+                    },
+                )
             }
         }
     }
@@ -2232,17 +2194,8 @@ private fun TopBar(
             }
         }
         if (connectAvailable) {
-            val jam by dev.lelonio.square.data.Jam.session.collectAsStateWithLifecycle()
             GlassButton(backdrop, onClick = onOpenDevices) {
-                // In a Jam, who is in it, in place of the icon: two pictures
-                // overlapping fit the disc, centred, as Spotify's own pill has
-                // them.
-                val inJam = jam
-                if (inJam != null) {
-                    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                        JamAvatars(inJam.members, size = 22.dp, max = 2)
-                    }
-                } else Icon(
+                Icon(
                     PhosphorIcons.Regular.Devices,
                     contentDescription = stringResource(R.string.devices),
                     // Lit for as long as the music is coming out of another

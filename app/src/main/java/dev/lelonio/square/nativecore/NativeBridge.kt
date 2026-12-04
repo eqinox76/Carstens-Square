@@ -177,17 +177,8 @@ object NativeBridge {
     /** The format of the song librespot plays ("OGG", or a file's own: "AAC", "MP3"...). */
     val playingCodec: String get() = runCatching { nativePlayingCodec() }.getOrNull().orEmpty()
 
-    /**
-     * Keeps the engine's Connect device out of the account's device lists:
-     * with Soloist chosen, the phone is Soloist's device there, once. Takes
-     * effect with the next state the engine sends.
-     */
     /** Any spclient request as the engine's session, for a probe: the body, or an exception. Blocking. */
     fun spclient(method: String, path: String, body: String = ""): String = nativeSpclient(method, path, body)
-
-    fun setConnectHidden(hidden: Boolean) {
-        runCatching { nativeSetConnectHidden(hidden) }
-    }
 
     /**
      * Rebuilds the player with a new bitrate and crossfade.
@@ -206,13 +197,6 @@ object NativeBridge {
      * change while one runs needs [setQuality] after it.
      */
     fun setNormalisation(on: Boolean, pregainDb: Float) = nativeSetNormalisation(on, pregainDb)
-
-    /**
-     * Whether the song playing goes on after the account's playback leaves
-     * this device, neither stopped nor moved on, for a handover to Soloist to
-     * dissolve into: the app fades it out and pauses it.
-     */
-    fun setKeepSounding(on: Boolean) = runCatching { nativeSetKeepSounding(on) }.getOrDefault(Unit)
 
     /**
      * Changes the quality asked for from the next track on.
@@ -600,11 +584,9 @@ object NativeBridge {
     private external fun nativeIsSounding(): Boolean
     private external fun nativePlayingKbps(): Int
     private external fun nativePlayingCodec(): String?
-    private external fun nativeSetConnectHidden(hidden: Boolean)
     private external fun nativeSpclient(method: String, path: String, body: String): String
     private external fun nativeSetQuality(bitrateKbps: Int, crossfadeMs: Int)
     private external fun nativeSetNormalisation(on: Boolean, pregainDb: Float)
-    private external fun nativeSetKeepSounding(on: Boolean)
 
     private external fun nativeSetBitrate(bitrateKbps: Int)
     private external fun nativeSetTrimSilence(enabled: Boolean)

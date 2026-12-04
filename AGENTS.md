@@ -1,6 +1,6 @@
 # Repository Guidelines (`AGENTS.md`)
 
-This repository is a **highly individualised fork of Square**, tailored for a single user and a single target device (**Google Pixel 9a**, Android 15+ / API 35+, `arm64-v8a`, English-only, Spotify-only with both `librespot`/WebSdk and `Soloist`, and Equalizer-only DSP). See [features/removed-features.md](features/removed-features.md) for the exact scope stripped from upstream Square.
+This repository is a **highly individualised fork of Square**, tailored for a single user and a single target device (**Google Pixel 9a**, Android 15+ / API 35+, `arm64-v8a`, English-only, Spotify-only with `librespot` + WebSdk fallback, and Equalizer-only DSP). See [features/removed-features.md](features/removed-features.md) for the exact scope stripped from upstream Square.
 
 ## Branching & Commit Rules
 

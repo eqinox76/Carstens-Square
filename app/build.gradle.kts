@@ -141,21 +141,10 @@ android {
         buildConfig = true
     }
 
-    // Soloist's runtime (glibc's loader and libraries, our libpulse, the
-    // seccomp helpers and the memfd launcher), named lib*.so so the installer
-    // puts them in the native library dir: the one place an app targeting
-    // API 29+ may execute and map code from. See soloist/README.md.
-    sourceSets["main"].jniLibs.srcDirs("src/main/jniLibs", "src/soloist/jniLibs")
-
     packaging {
         // The Rust cdylib is already stripped by the release profile; letting
         // Gradle re-strip it with the wrong tool breaks the arm64 build.
         jniLibs.keepDebugSymbols += "**/libsquarecore.so"
-        // Patched glibc and friends go in byte for byte.
-        jniLibs.keepDebugSymbols += "**/libsq*.so"
-        // Extracted to the native library dir at install, where Soloist's
-        // loader and libraries run from; left in the APK they could not.
-        jniLibs.useLegacyPackaging = true
         // The universal APK would otherwise carry the x86 builds some
         // dependencies ship, without the Rust core: installable on an x86
         // device, and closing at once there.
@@ -167,11 +156,6 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // The real org.json for the JVM tests: android.jar carries only stubs.
     testImplementation("org.json:json:20240303")
-    // The Jam's invite as a QR code; see JamSection.
-    implementation("com.google.zxing:core:3.5.3")
-    // Scanning someone's Jam code: Google's own scanner, which needs no camera
-    // permission here (it is Play services' screen).
-    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     implementation(libs.androidx.core.ktx)
     // Installs baseline-prof.txt on first run, so the code the bar and the
     // player use is compiled before it is needed rather than while it runs.

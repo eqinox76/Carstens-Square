@@ -46,9 +46,6 @@ class LibrespotPlayer(
      * two engines and mixing them.
      */
     private val fadeOutThen: (() -> Unit) -> Unit,
-    // Retained for the backend constructor. Track confirmation uses the sink's
-    // gate directly so it can fade in without flushing newly queued audio.
-    @Suppress("UNUSED_PARAMETER") fadeIn: () -> Unit,
     /**
      * Whether the engine dissolves a change of track itself.
      *
@@ -185,23 +182,10 @@ class LibrespotPlayer(
         onResume = { engine("play") { NativeBridge.play() } },
         onDuck = ::applyDuck,
         pauseOnLoss = {
-            !parked && (context.applicationContext as? dev.lelonio.square.SquareApplication)
+            (context.applicationContext as? dev.lelonio.square.SquareApplication)
                 ?.preferences?.pauseForOtherApps?.value != false
         },
     )
-
-    /**
-     * Kept behind another of this app's players (Soloist), its song playing
-     * on until that one is heard and then faded out by the service: the focus
-     * the other one takes is no one else's, and pausing on it cut the song off
-     * where the handover meant to dissolve it.
-     */
-    @Volatile
-    var parked = false
-        set(value) {
-            field = value
-            NativeBridge.setKeepSounding(value)
-        }
 
     /** Volume before ducking, so it can be put back exactly. */
     private var volumeBeforeDuck: Int? = null
@@ -332,14 +316,6 @@ class LibrespotPlayer(
      * the half that can resolve a context.
      */
     var onUnknownTrack: ((String) -> Unit)? = null
-
-    /**
-     * A song of the queue that plays on Soloist, not here (one not downloaded,
-     * with Soloist chosen). Set by the service, with [elsewhere], which hands
-     * the queue over at that song.
-     */
-    var playsElsewhere: ((uri: String) -> Boolean)? = null
-    var elsewhere: ((items: List<MediaItem>, index: Int, positionMs: Long, playing: Boolean) -> Unit)? = null
 
     /** The last one handed over, so a run of events asks for it once. */
     private var unknownAsked: String? = null
@@ -735,7 +711,7 @@ class LibrespotPlayer(
     }
 
     private fun canPrewarmPaused(): Boolean =
-        !released && !awaitingEngine && !playWhenReady && !wantPlay && !parked &&
+        !released && !awaitingEngine && !playWhenReady && !wantPlay &&
             !reconnecting && !OfflineMode.active.value && !deviceGone && remote == null &&
             !dev.lelonio.square.data.RemoteConnect.elsewhereActive.value &&
             queue.items.isNotEmpty() && !loadOnItsWay() && !ownQueuePending &&
@@ -1214,23 +1190,7 @@ class LibrespotPlayer(
             return Futures.immediateVoidFuture()
         }
 
-        val target = queue.items.getOrNull(mediaItemIndex) ?: return Futures.immediateVoidFuture()
-
-        // A song chosen in the queue that Soloist plays: the queue goes over
-        // to it before this engine streams any of it. Loaded here first, it
-        // played seconds from librespot before the handover caught up.
-        if (mediaItemIndex != queue.currentIndex && playsElsewhere?.invoke(target.uri) == true) {
-            val hand = elsewhere
-            if (hand != null) {
-                val items = (0 until mediaItemCount).map(::getMediaItemAt)
-                val playing = wantPlay || playWhenReady
-                // Still playing: the song goes on here until Soloist's is
-                // heard, and only then fades (see PlaybackService.handOver),
-                // so the change has no silence in it.
-                hand(items, mediaItemIndex, newPositionMs.coerceAtLeast(0), playing)
-                return Futures.immediateVoidFuture()
-            }
-        }
+        queue.items.getOrNull(mediaItemIndex) ?: return Futures.immediateVoidFuture()
 
         if (mediaItemIndex == queue.currentIndex && !ownQueuePending && !skipPending && !skipInFlight) {
             val target = newPositionMs.coerceAtLeast(0L)
@@ -1383,13 +1343,6 @@ class LibrespotPlayer(
      * whole thing has to be applied as a unit.
      */
     /**
-     * Empties the player so a rebuilt engine can be restored into it.
-     *
-     * Not a stop: nothing is sent to the engine, which by this point no longer
-     * exists. It clears what the app believes about it, so the queue coming
-     * back from storage is loaded rather than skipped as "already playing".
-     */
-    /**
      * Hands the queue back to an engine that has just been rebuilt.
      *
      * Everything on this side is still true — the list, the order, the track —
@@ -1404,20 +1357,6 @@ class LibrespotPlayer(
         this.positionMs = positionMs
         wantPlay = playing
         pushQueue(startPlaying = playing, positionMs = positionMs.toInt())
-        invalidateState()
-    }
-
-    fun clearForRestart() {
-        queue.replace(emptyList(), 0)
-        wantPlay = false
-        engineIndex = -1
-        sounding = false
-        engineQueueStale = false
-        resetTrackRequests()
-        positionMs = 0
-        playWhenReady = false
-        playbackState = Player.STATE_IDLE
-        onQueueChanged()
         invalidateState()
     }
 
@@ -1930,7 +1869,7 @@ class LibrespotPlayer(
     }
 
     private fun audiblePosition(decodedPositionMs: Long): Long =
-        (decodedPositionMs - audioOutput.bufferedMediaLatencyMs())
+        (decodedPositionMs - audioOutput.bufferedLatencyMs())
             .coerceAtLeast(0L)
 
     private fun applyEvent(type: String, uri: String, eventPositionMs: Long) {
@@ -2243,10 +2182,6 @@ class LibrespotPlayer(
                                     queue.contextUri?.let {
                                         putString(dev.lelonio.square.ui.EXTRA_CONTEXT_URI, it)
                                     }
-                                    // Kept through a handover to Soloist, so a
-                                    // playlist in its own order goes on as that
-                                    // playlist there, not as a list of this app's
-                                    // that no other device can be moved to.
                                     putBoolean(dev.lelonio.square.ui.EXTRA_CONTEXT_ORDERED, queue.contextIsOrdered)
                                     track.artistUri?.let {
                                         putString(dev.lelonio.square.ui.EXTRA_ARTIST_URI, it)

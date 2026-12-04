@@ -22,18 +22,6 @@ object AudioLevel {
         return if (since > 250) 0f else peak
     }
 
-    /** From interleaved float samples, every eighth. */
-    fun ofFloats(samples: java.nio.FloatBuffer, count: Int) {
-        var most = 0f
-        var i = 0
-        while (i < count) {
-            val v = kotlin.math.abs(samples.get(i))
-            if (v > most) most = v
-            i += 8
-        }
-        note(most)
-    }
-
     /** From interleaved 16-bit samples, every eighth. */
     fun ofShorts(samples: java.nio.ShortBuffer, count: Int) {
         var most = 0

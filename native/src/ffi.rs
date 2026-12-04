@@ -685,16 +685,6 @@ pub extern "system" fn Java_dev_lelonio_square_nativecore_NativeBridge_nativePla
     env.new_string(codec).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
-/// Keeps this device out of the account's device lists (Soloist plays here).
-#[no_mangle]
-pub extern "system" fn Java_dev_lelonio_square_nativecore_NativeBridge_nativeSetConnectHidden(
-    _env: JNIEnv,
-    _class: JClass,
-    hidden: jni::sys::jboolean,
-) {
-    librespot_connect::HIDE_DEVICE.store(hidden != 0, std::sync::atomic::Ordering::Relaxed);
-}
-
 /// Rebuilds the player with a new bitrate and crossfade.
 #[no_mangle]
 pub extern "system" fn Java_dev_lelonio_square_nativecore_NativeBridge_nativeSetQuality(
@@ -719,16 +709,6 @@ pub extern "system" fn Java_dev_lelonio_square_nativecore_NativeBridge_nativeSet
     guard(&mut env, "SetNormalisation", || {
         engine::set_normalisation(on == JNI_TRUE, pregain_db as f64)
     });
-}
-
-/// See `engine::set_keep_sounding`.
-#[no_mangle]
-pub extern "system" fn Java_dev_lelonio_square_nativecore_NativeBridge_nativeSetKeepSounding(
-    _env: JNIEnv,
-    _class: JClass,
-    on: jboolean,
-) {
-    engine::set_keep_sounding(on == JNI_TRUE);
 }
 
 /// Changes the quality asked for from the next track on, with no rebuild.

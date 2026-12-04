@@ -1,104 +1,13 @@
 package dev.lelonio.square.playback
 
-import dev.lelonio.square.playback.soloist.SoloistEngine
 import org.junit.Assert.*
 import org.junit.Test
 
 /**
- * Pure JVM checks of the playback position, buffering and Soloist state sync
- * logic: which statuses count as playing, how a held or running anchor reads
- * the position, and that the queue keeps the playing track when duplicates
+ * Pure JVM checks that [PlayQueue] keeps the playing track when duplicates
  * and edits are involved.
  */
 class PlaybackSyncTest {
-
-    // ---- SoloistEngine.State: buffering vs. actual playback ----------------
-
-    private fun state(status: String) = SoloistEngine.State(status = status)
-
-    @Test fun playingStatusIsPlayingAndActuallyPlaying() {
-        val s = state("playing")
-        assertTrue(s.playing)
-        assertTrue(s.isActuallyPlaying)
-        assertFalse(s.isBuffering)
-    }
-
-    @Test fun bufferingStatusIsPlayingButNotActuallyPlaying() {
-        val s = state("buffering")
-        assertTrue(s.playing)
-        assertTrue(s.isBuffering)
-        assertFalse(s.isActuallyPlaying)
-    }
-
-    @Test fun pausedStatusIsNotPlayingBufferingOrActuallyPlaying() {
-        val s = state("paused")
-        assertFalse(s.playing)
-        assertFalse(s.isBuffering)
-        assertFalse(s.isActuallyPlaying)
-    }
-
-    @Test fun idleStatusIsNotPlayingBufferingOrActuallyPlaying() {
-        val s = state("idle")
-        assertFalse(s.playing)
-        assertFalse(s.isBuffering)
-        assertFalse(s.isActuallyPlaying)
-    }
-
-    @Test fun defaultStateIsIdle() {
-        val s = SoloistEngine.State()
-        assertEquals("idle", s.status)
-        assertFalse(s.playing)
-        assertFalse(s.isBuffering)
-        assertFalse(s.isActuallyPlaying)
-    }
-
-    // ---- SoloistEngine.Anchor: held and running ----------------------------
-
-    @Test fun anchorAtZeroSpeedStaysFrozenAtItsPosition() {
-        val anchor = SoloistEngine.Anchor(positionMs = 42_000L, atMs = System.currentTimeMillis(), speed = 0.0)
-        assertEquals(42_000L, anchor.now())
-        Thread.sleep(20)
-        assertEquals(42_000L, anchor.now())
-    }
-
-    @Test fun heldFreezesSpeedToZero() {
-        val anchor = SoloistEngine.Anchor(positionMs = 5_000L, atMs = System.currentTimeMillis(), speed = 1.0)
-        val held = anchor.held()
-        assertEquals(0.0, held.speed, 0.0)
-        assertTrue(held.positionMs >= 5_000L)
-        // Frozen: the held position does not move with the clock.
-        val first = held.now()
-        Thread.sleep(20)
-        assertEquals(first, held.now())
-        assertEquals(held.positionMs, held.now())
-    }
-
-    @Test fun holdingAHeldAnchorReturnsItUnchanged() {
-        val held = SoloistEngine.Anchor(positionMs = 7_000L, atMs = System.currentTimeMillis(), speed = 0.0)
-        assertSame(held, held.held())
-    }
-
-    @Test fun runningRestoresSpeedToOne() {
-        val held = SoloistEngine.Anchor(positionMs = 9_000L, atMs = System.currentTimeMillis(), speed = 0.0)
-        val running = held.running()
-        assertEquals(1.0, running.speed, 0.0)
-        assertEquals(9_000L, running.positionMs)
-        assertTrue(running.now() >= 9_000L)
-    }
-
-    @Test fun runningAnAnchorThatIsAlreadyRunningReturnsItUnchanged() {
-        val running = SoloistEngine.Anchor(positionMs = 3_000L, atMs = System.currentTimeMillis(), speed = 1.0)
-        assertSame(running, running.running())
-    }
-
-    @Test fun heldThenRunningKeepsThePositionItWasHeldAt() {
-        val anchor = SoloistEngine.Anchor(positionMs = 11_000L, atMs = System.currentTimeMillis(), speed = 1.0)
-        val held = anchor.held()
-        val resumed = held.running()
-        assertEquals(1.0, resumed.speed, 0.0)
-        assertEquals(held.positionMs, resumed.positionMs)
-        assertTrue(resumed.now() >= held.positionMs)
-    }
 
     // ---- PlayQueue: duplicates, rapid skips and edits ----------------------
 
@@ -150,7 +59,7 @@ class PlaybackSyncTest {
             index = (index + step).coerceIn(0, expectedTitles.lastIndex)
             queue.currentIndex = index
             assertEquals(expectedTitles[index], queue.playingTitle)
-            // Soloist reporting the playing uri resolves to the place playing.
+            // Reporting the playing uri resolves to the place playing.
             assertEquals(index, queue.nearestIndexOf(queue.items[index].uri, queue.currentIndex))
         }
     }

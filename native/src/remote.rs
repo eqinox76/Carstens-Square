@@ -315,9 +315,9 @@ pub fn command(device_id: &str, body: String) -> engine::EngineResult<()> {
     }
 }
 
-/// Any request to the account's spclient, as this session, for a probe: the
-/// status-less body as text, or what went wrong. Used to find out how Spotify's
-/// own endpoints (the Jam's social-connect among them) answer.
+/// Any request to the account's spclient, as this session: the status-less
+/// body as text, or what went wrong. Used to find out how Spotify's own
+/// endpoints answer.
 pub fn raw(method: &str, path: &str, body: String) -> engine::EngineResult<String> {
     let handle = engine::runtime_handle()?;
     let session = engine::with_session(|session| session.clone())?;

@@ -5,21 +5,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * What the song playing is actually heard as, from whichever engine plays it.
+ * What the song playing is actually heard as, from librespot.
  *
- * Soloist names the codec of every stream it opens and its average bitrate
- * ("FLAC", "OGG 320"); librespot says the bitrate of the song it plays, a
- * stream's or a download's ("OGG 320"). The player shows it where the "switch
- * to video" button sits, as the button that picks the quality of that engine.
- * Soloist stays up behind librespot (for the sign-in and Connect), so what it
- * says is shown only while it is the player in front.
+ * librespot reports the bitrate and codec of the song it plays, a stream's or
+ * a download's ("OGG 320"). The player shows it where the "switch to video"
+ * button sits, as the button that picks the quality.
  */
 object StreamQuality {
-    private val _soloist = MutableStateFlow<String?>(null)
-    private val _librespot = MutableStateFlow<String?>(null)
     private val _shown = MutableStateFlow<String?>(null)
-    private val _soloistInFront = MutableStateFlow(false)
-    private val _librespotDownloaded = MutableStateFlow(false)
     private val _downloaded = MutableStateFlow(false)
 
     /** Whether the song on show plays from its download, not a stream. */
@@ -27,35 +20,10 @@ object StreamQuality {
 
     val label: StateFlow<String?> = _shown.asStateFlow()
 
-    /** Whether the quality on show, and the menu under it, are Soloist's or librespot's. */
-    val soloistInFront: StateFlow<Boolean> = _soloistInFront.asStateFlow()
-
-    /** Which engine the music comes from; see PlaybackService. */
-    fun setFront(soloist: Boolean) {
-        _soloistInFront.value = soloist
-        publish()
-    }
-
-    private fun publish() {
-        _shown.value = if (_soloistInFront.value) _soloist.value else _librespot.value
-        _downloaded.value = !_soloistInFront.value && _librespotDownloaded.value && _librespot.value != null
-    }
-
-    /** From Soloist: a codec as it logs it ("flac", "vorbis", ...) and its bitrate in bit/s. */
-    fun stream(codec: String?, bitrate: Int?) {
-        _soloist.value = when {
-            codec == null -> _soloist.value
-            codec.equals("flac", ignoreCase = true) -> "FLAC"
-            codec.equals("vorbis", ignoreCase = true) -> "OGG" + kbps(bitrate).orEmpty()
-            else -> codec.uppercase() + kbps(bitrate).orEmpty()
-        }
-        publish()
-    }
-
     /** From librespot: the song playing, in kbit/s; 0 for none yet. */
     fun librespot(kbps: Int, downloaded: Boolean = false, codec: String = "") {
         val format = codec.ifEmpty { "OGG" }
-        _librespot.value = when {
+        val text = when {
             // A file of the phone's: its own format and rate, not the nearest
             // of Spotify's.
             downloaded && kbps > 0 -> "$format $kbps"
@@ -63,8 +31,8 @@ object StreamQuality {
             kbps > 0 -> "OGG" + kbps(kbps * 1000).orEmpty()
             else -> null
         }
-        _librespotDownloaded.value = downloaded
-        publish()
+        _shown.value = text
+        _downloaded.value = downloaded && text != null
     }
 
     /** The nearest of Spotify's lossy rates, from an average that wanders. */
@@ -72,14 +40,5 @@ object StreamQuality {
         if (bitrate == null || bitrate <= 0) return null
         val nearest = listOf(96, 160, 320).minBy { kotlin.math.abs(it * 1000 - bitrate) }
         return " $nearest"
-    }
-
-    /** For the probe: a codec name alone. */
-    fun codec(name: String?) = stream(name, null)
-
-    /** Soloist gone: nothing of its to show. */
-    fun clear() {
-        _soloist.value = null
-        publish()
     }
 }

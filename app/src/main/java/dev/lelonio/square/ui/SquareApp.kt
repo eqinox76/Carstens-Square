@@ -8,9 +8,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,7 +17,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
@@ -54,8 +51,6 @@ import dev.lelonio.square.ui.components.SharedTrackCard
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.text.BasicTextField
@@ -81,18 +76,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -102,13 +93,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.compose.ui.platform.LocalContext
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import dev.lelonio.square.ui.glass.backdrop.Backdrop
 import dev.lelonio.square.ui.glass.backdrop.backdrops.layerBackdrop
 import dev.lelonio.square.ui.glass.backdrop.backdrops.rememberLayerBackdrop
-import dev.lelonio.square.ui.glass.backdrop.backdrops.rememberCombinedBackdrop
-import dev.lelonio.square.ui.glass.backdrop.drawBackdrop
 import dev.lelonio.square.R
 import dev.lelonio.square.data.CanvasClip
 import dev.lelonio.square.data.Catalog
@@ -119,7 +106,6 @@ import dev.lelonio.square.ui.glass.LiquidBottomTab
 import dev.lelonio.square.ui.browse.NewScreen
 import dev.lelonio.square.ui.browse.RadioScreen
 import dev.lelonio.square.ui.glass.LiquidBottomTabs
-import dev.lelonio.square.ui.glass.LiquidBottomTab
 import dev.lelonio.square.ui.glass.LiquidButton
 import dev.lelonio.square.ui.home.HomeScreen
 import dev.lelonio.square.ui.library.LibraryScreen
@@ -127,7 +113,6 @@ import dev.lelonio.square.ui.library.PlaylistScreen
 import dev.lelonio.square.ui.player.GlassFilm
 import dev.lelonio.square.ui.player.AddToPlaylistSheet
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.unit.IntOffset
 import dev.lelonio.square.ui.components.TrackSheet
 import dev.lelonio.square.ui.components.TrackSheetAction
 import dev.lelonio.square.ui.library.openLink
@@ -137,7 +122,6 @@ import com.adamglin.phosphoricons.regular.PencilSimple
 import com.adamglin.phosphoricons.regular.PushPin
 import com.adamglin.phosphoricons.regular.Plus
 import com.adamglin.phosphoricons.regular.Queue
-import com.adamglin.phosphoricons.regular.SpotifyLogo
 import com.adamglin.phosphoricons.regular.Export
 import com.adamglin.phosphoricons.regular.Trash
 import com.adamglin.phosphoricons.regular.User
@@ -147,12 +131,10 @@ import dev.lelonio.square.ui.player.asPlaybackState
 import dev.lelonio.square.ui.player.rememberRemotePositionMs
 import kotlinx.coroutines.Dispatchers
 import dev.lelonio.square.ui.player.FloatingMiniPlayer
-import dev.lelonio.square.ui.player.MiniPlayer
 import dev.lelonio.square.ui.player.PlaybackState
 import dev.lelonio.square.ui.player.MiniPlayerHeight
 import dev.lelonio.square.ui.player.NowPlayingSheet
 import dev.lelonio.square.ui.player.PlayerScreen
-import dev.lelonio.square.ui.player.progressOf
 import dev.lelonio.square.ui.player.rememberPlaybackState
 import dev.lelonio.square.ui.player.rememberPositionMs
 import dev.lelonio.square.ui.player.rememberQueue
@@ -162,7 +144,6 @@ import dev.lelonio.square.ui.settings.SettingsScreen
 import dev.lelonio.square.ui.theme.footToneFor
 import dev.lelonio.square.ui.theme.Ink
 import dev.lelonio.square.ui.theme.pageColorFor
-import dev.lelonio.square.ui.theme.pageColorForHex
 import dev.lelonio.square.ui.theme.pageGround
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.slideOutHorizontally
@@ -178,7 +159,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.fill.ArrowCircleDown
-import com.adamglin.phosphoricons.fill.Check
 import com.adamglin.phosphoricons.fill.Play
 import com.adamglin.phosphoricons.Fill
 import com.adamglin.phosphoricons.Bold
@@ -782,18 +762,6 @@ fun SquareApp(
     // The foot of the Canvas as it plays, which the player's field is made of
     // while there is one; see AmbientArtworkBackground.
     var clipColumns by remember { mutableStateOf<List<Color>>(emptyList()) }
-
-    // The account's Jam, read while the app is open with Soloist playing: the
-    // mini player and the player say when one is on, joined from any phone.
-    val jamContext = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(Unit) {
-        while (true) {
-            if (dev.lelonio.square.playback.soloist.SoloistEngine.isEnabled(jamContext)) {
-                dev.lelonio.square.data.Jam.refresh()
-            }
-            kotlinx.coroutines.delay(if (dev.lelonio.square.data.Jam.session.value != null) 5_000 else 20_000)
-        }
-    }
 
     // What the player's field is made of, worked out once.
     val ambientArt = playback.artworkUrl

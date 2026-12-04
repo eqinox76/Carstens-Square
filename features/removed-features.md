@@ -11,7 +11,7 @@ This fork strips upstream Square down to a minimal build tailored for a single *
   - The `:innertube` Gradle module (`innertube/`, `settings.gradle.kts`, `gradle/libs.versions.toml`, `app/build.gradle.kts`).
   - All YouTube backend classes (`backend/youtube/*` including `YouTubeBackend`, `YouTubeAccount`, `YouTubePlayerFactory`, `YouTubeVideoMode`, `NewPipeDownloader`, `SponsorBlock`, `SongCounterparts`, etc.).
   - YouTube history/downloads/onboarding/switching (`YouTubeListening*`, `YouTubeDownloads`, `BackendChoiceScreen`, `SignInHint`, `DownloadHandoff`, `SetupPreview`).
-- **Kept:** Spotify-only source with **both** playback engines (`librespot` + Web Playback SDK fallback, and `Soloist`), Spotify Connect, Spotify DJ, Spotify Video + Picture-in-Picture, and Spotify Canvas.
+- **Kept:** Spotify-only source (`librespot` + Web Playback SDK fallback), Spotify Connect, Spotify DJ, Spotify Video + Picture-in-Picture, and Spotify Canvas.
 
 ## 3. Non-Equalizer Audio DSP
 - **Removed:**
@@ -40,3 +40,11 @@ This fork strips upstream Square down to a minimal build tailored for a single *
   - All third-party online lyrics providers (`Amll`, `BetterLyrics`, `KuGou`, `Lossless`, `LrcLib`, `LyricsOvh`, `NetEase`, `SpicyLyrics`), `LocalLyrics`, `Ttml`, `TrackTitle`, and `LyricsLibrary` multi-source orchestration.
   - Lyrics source picker, `LyricsCredit` / `LyricsCreditLine`, preferred lyrics source, Spicy Lyrics API key, and local `.lrc` folder settings.
 - **Kept:** Spotify lyrics via [`SpotifyLyrics`](../app/src/main/java/dev/lelonio/square/backend/lyrics/SpotifyLyrics.kt) (`Catalog.lyrics` with in-memory and `DownloadExtras` caching), Animated/Classic lyrics style toggle, ICU romanization (`Romanize`), and opt-in lyrics translation (`Translate`).
+
+## 7. Soloist Playback Engine & Spotify Jam
+- **Removed:**
+  - Soloist engine, runtime, CDN downloader, ZeroConf NSD announcer, and player (`playback/soloist/*`, `SoloistSetup`, `SoloistGuide`, `SoloistProbe`).
+  - Bundled glibc/PulseAudio/seccomp shims (`soloist/` and `app/src/soloist/jniLibs/arm64-v8a/libsq*.so`), `useLegacyPackaging`, and `Soloist` engine switcher in onboarding and settings.
+  - Soloist-only lossless FLAC / USB DAC bit-perfect float path (`HiFi`, `AudioOutput.writeFloat`, `AudioLevel.ofFloats`) and engine handover/overlap hooks (`HIDE_DEVICE`, `KEEP_SOUNDING`, `setConnectHidden`, `setKeepSounding`, `Mixes.soloistMixing`/`offHere`, `PlaybackService.handOver`).
+  - **Spotify Jam** (`Jam`, `JamSection`, `socialsession` link handling, `ACTION_SEND` share filter, `zxing` & `play-services-code-scanner` QR dependencies).
+- **Kept:** `librespot` + Web Playback SDK fallback, Spotify Connect (including remote play-on-device via [`RemoteConnect`](../app/src/main/java/dev/lelonio/square/data/RemoteConnect.kt)), Spotify DJ with voice, Smart Shuffle, `Mixes` (playlist mixes/automix on `librespot`), volume normalisation, and stream quality badge/picker.

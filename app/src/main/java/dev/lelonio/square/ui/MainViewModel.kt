@@ -7,7 +7,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lelonio.square.SquareApplication
 import dev.lelonio.square.auth.SpotifyOAuth
-import dev.lelonio.square.backend.BackendId
 import dev.lelonio.square.backend.SearchLabels
 import dev.lelonio.square.R
 import dev.lelonio.square.data.Catalog
@@ -15,7 +14,6 @@ import dev.lelonio.square.data.SpotifyApi
 import dev.lelonio.square.data.DownloadStore
 import dev.lelonio.square.download.DownloadService
 import dev.lelonio.square.data.AddTracksRequestDto
-import dev.lelonio.square.data.IdsDto
 import dev.lelonio.square.data.RemoveTracksRequestDto
 import dev.lelonio.square.data.TrackUriDto
 import dev.lelonio.square.data.CatalogPlaylist
@@ -29,7 +27,6 @@ import dev.lelonio.square.data.SearchItem
 import dev.lelonio.square.data.TransferRequestDto
 import dev.lelonio.square.data.SearchResults
 import dev.lelonio.square.data.toCatalogTrack
-import dev.lelonio.square.data.toResults
 import dev.lelonio.square.nativecore.NativeBridge
 import dev.lelonio.square.playback.PlaybackService
 import kotlinx.coroutines.async
@@ -918,14 +915,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             "taking playback back: ${remote.uri} from ${remote.realContext} at ${remote.positionMs}",
         )
 
-        // With Soloist as this phone's player, the account's playback is
-        // transferred to it: context, song and time travel with the transfer.
-        val soloistId = soloistDevice()
-        if (soloistId != null) {
-            switchTo(soloistId, remote.positionMs)
-            return@launch
-        }
-
         // The music first, the list afterwards.
         //
         // This used to resolve the whole context before a note was played,
@@ -980,122 +969,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Soloist's Connect device, when Soloist is this phone's player. */
-    private fun soloistDevice(): String? =
-        dev.lelonio.square.playback.soloist.SoloistEngine.deviceId
-            ?.takeIf { dev.lelonio.square.playback.soloist.SoloistEngine.isEnabled(getApplication()) }
-
-    private suspend fun switchTo(chosen: String, positionMs: Long) {
+    private suspend fun switchTo(deviceId: String, positionMs: Long) {
         val devices = dev.lelonio.square.data.RemoteConnect.devices.value
-        android.util.Log.i(TAG, "device chosen: $chosen, ${devices.size} known")
-        // With Soloist as this phone's player, this phone *is* a Connect device
-        // like the others: the playback is transferred to it the same way, and
-        // the Spotify engine standing behind it has nothing of its own to say.
-        val soloistId = soloistDevice()
-        val deviceId = if (soloistId != null && dev.lelonio.square.data.RemoteConnect.isThisPhone(chosen)) soloistId else chosen
+        android.util.Log.i(TAG, "device chosen: $deviceId, ${devices.size} known")
         // Asked of the engine rather than looked up in the list: the list is
         // filled by cluster updates and is empty until the first one arrives,
         // and a handover chosen in that window took the wrong road entirely.
-        if (soloistId == null && dev.lelonio.square.data.RemoteConnect.isThisPhone(deviceId)) {
+        if (dev.lelonio.square.data.RemoteConnect.isThisPhone(deviceId)) {
             takeBackPlayback().join()
             return
-        }
-        // Taken here, from a device playing a list of Square's own (another
-        // phone's Soloist): a context only that phone knows, which Spotify's
-        // transfer cannot carry, and this phone's Soloist was handed an empty
-        // queue. Its songs are started here instead, from the one playing and
-        // where it is.
-        // Read again now: the last reading's place was seconds behind the
-        // music, and the song started here that far back.
-        withContext(Dispatchers.IO) { runCatching { dev.lelonio.square.data.RemoteConnect.refresh() } }
-        val playingThere = dev.lelonio.square.data.RemoteConnect.playback.value
-        // Any device, any context: Spotify's transfer from another Soloist
-        // handed this one an empty queue for a radio as for Square's lists.
-        if (soloistId != null && deviceId == soloistId && playingThere != null && playingThere.deviceId != soloistId) {
-            val uris = (listOf(playingThere.uri) + playingThere.next.map { it.uri })
-                .filter { it.startsWith("spotify:track:") || it.startsWith("spotify:episode:") }
-                .distinct()
-                .take(MOVE_LIST_MAX)
-            if (uris.isNotEmpty()) {
-                android.util.Log.i(TAG, "taking ${playingThere.deviceName}'s list here: ${uris.size} songs at ${playingThere.positionMs} ms")
-                val moved = withContext(Dispatchers.IO) {
-                    // Named after the context it came from when that is one
-                    // Spotify knows, so this phone goes on playing it.
-                    val source = playingThere.realContext?.takeIf { !it.startsWith("spotify:internal:") }
-                    dev.lelonio.square.playback.soloist.SoloistEngine.playListOn(soloistId, uris, 0, playingThere.positionMs, source) ||
-                        (source != null && dev.lelonio.square.playback.soloist.SoloistEngine.playListOn(soloistId, uris, 0, playingThere.positionMs, null))
-                }
-                if (moved) {
-                    delay(TRANSFER_SETTLE_MS)
-                    refreshDevices()
-                    return
-                }
-                android.util.Log.w(TAG, "list not taken here; trying the transfer")
-            }
-        }
-
-        // Sent from here to another phone's Square: the same, the other way.
-        // Spotify's transfer from this Soloist to that one handed it a queue of
-        // two or three songs, and the place in the song was lost with it. This
-        // phone's songs are started there, from the one playing and where it is.
-        val here = dev.lelonio.square.playback.soloist.SoloistEngine.state.value
-        val target = devices.firstOrNull { it.id == deviceId }
-        if (soloistId != null && deviceId != soloistId && here.active && here.uri != null &&
-            target != null && target.name.endsWith("(Square)")
-        ) {
-            val uris = (listOf(here.uri) + here.upcoming.map { it.song.uri })
-                .filter { it.startsWith("spotify:track:") || it.startsWith("spotify:episode:") }
-                .distinct()
-                .take(MOVE_LIST_MAX)
-            val at = here.anchor?.now() ?: 0L
-            if (uris.isNotEmpty()) {
-                android.util.Log.i(TAG, "sending this phone's list to ${target.name}: ${uris.size} songs at $at ms")
-                val moved = withContext(Dispatchers.IO) {
-                    val source = here.contextUri?.takeIf { !it.startsWith("spotify:internal:") }
-                    dev.lelonio.square.playback.soloist.SoloistEngine.playListOn(deviceId, uris, 0, at, source) ||
-                        (source != null && dev.lelonio.square.playback.soloist.SoloistEngine.playListOn(deviceId, uris, 0, at, null))
-                }
-                if (moved) {
-                    delay(TRANSFER_SETTLE_MS)
-                    refreshDevices()
-                    return
-                }
-                android.util.Log.w(TAG, "list not sent there; trying the transfer")
-            }
-        }
-
-        // Taken here, from a device playing a list of Square's own (another
-        // phone's Soloist): a context only that phone knows, which Spotify's
-        // transfer cannot carry, and this phone's Soloist was handed an empty
-        // queue. Its songs are started here instead, from the one playing and
-        // where it is.
-        val remote = dev.lelonio.square.data.RemoteConnect.playback.value
-        if (soloistId != null && deviceId == soloistId && remote != null && remote.deviceId != soloistId &&
-            (remote.realContext == null || remote.contextUri.startsWith("spotify:internal:"))
-        ) {
-            val uris = (listOf(remote.uri) + remote.next.map { it.uri })
-                .filter { it.startsWith("spotify:track:") || it.startsWith("spotify:episode:") }
-                .distinct()
-                .take(MOVE_LIST_MAX)
-            if (uris.isNotEmpty()) {
-                android.util.Log.i(TAG, "taking ${remote.deviceName}'s list here: ${uris.size} songs at ${remote.positionMs} ms")
-                val moved = withContext(Dispatchers.IO) {
-                    dev.lelonio.square.playback.soloist.SoloistEngine.playListOn(soloistId, uris, 0, remote.positionMs, null)
-                }
-                if (moved) {
-                    delay(TRANSFER_SETTLE_MS)
-                    refreshDevices()
-                    return
-                }
-                android.util.Log.w(TAG, "list not taken here; trying the transfer")
-            }
         }
 
         // The queue is republished as the playlist it came from first, so
         // whatever carries the handover has something resolvable to carry; see
-        // NativeBridge.publishContext. Not Soloist's: it publishes its own,
-        // and the engine's queue is the one from before Soloist played.
-        if (soloistId == null && !dev.lelonio.square.data.RemoteConnect.elsewhereActive.value) {
+        // NativeBridge.publishContext.
+        if (!dev.lelonio.square.data.RemoteConnect.elsewhereActive.value) {
             val republished = withContext(Dispatchers.IO) {
                 runCatching { NativeBridge.publishContext(positionMs.toInt()) }
                     .onFailure { android.util.Log.w(TAG, "context not republished: $it") }
@@ -1122,43 +1010,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (!container.webApi.isReady) return
             if (tookPlayback(deviceId)) return
             android.util.Log.w(TAG, "engine transfer to $deviceId not taken; trying the Web API")
-        }
-
-        // Square's own list on Soloist (a playlist in an order of this app's)
-        // is a context only this phone knows: Spotify answered a transfer of
-        // it with a 500. Its songs are started on the device instead, from the
-        // one playing and where it is.
-        val solo = dev.lelonio.square.playback.soloist.SoloistEngine.state.value
-        if (soloistId != null && deviceId != soloistId && solo.song != null &&
-            solo.contextUri?.startsWith("spotify:internal:") == true
-        ) {
-            val uris = (listOf(solo.song.uri) + solo.upcoming.map { it.song.uri })
-                .filter { it.startsWith("spotify:track:") || it.startsWith("spotify:episode:") }
-                .take(MOVE_LIST_MAX)
-            val at = solo.anchor?.let { if (solo.playing) it.now() else it.positionMs } ?: positionMs
-            android.util.Log.i(TAG, "moving Square's list to $deviceId: ${uris.size} songs at $at ms")
-            // Over Connect first, as Soloist itself is sent a list; the Web API
-            // only if the device would not take it.
-            val connect = withContext(Dispatchers.IO) {
-                val source = dev.lelonio.square.playback.soloist.SoloistEngine.listSource
-                // Named after the playlist the songs came from: Square's
-                // own name for its list is refused (400) by a device that
-                // is not this phone. The songs and their order go along.
-                (source != null && dev.lelonio.square.playback.soloist.SoloistEngine.playListOn(deviceId, uris, 0, at, source)) ||
-                    dev.lelonio.square.playback.soloist.SoloistEngine.playListOn(deviceId, uris, 0, at, uris.first())
-            }
-            val web = if (connect || !container.webApi.isReady) Result.success(Unit) else
-                runCatching { container.api.playUris(deviceId, dev.lelonio.square.data.PlayUrisRequestDto(uris, positionMs = at)) }
-                    .onFailure { android.util.Log.w(TAG, "list move by the Web API failed: ${chain(it)}") }
-            val moved = connect || (container.webApi.isReady && web.isSuccess)
-            if (moved) {
-                delay(TRANSFER_SETTLE_MS)
-                refreshDevices()
-            } else {
-                android.util.Log.e(TAG, "list move failed")
-                _devices.value = _devices.value.copy(error = describe(web.exceptionOrNull() ?: IllegalStateException()))
-            }
-            return
         }
 
         runCatching { container.api.transferPlayback(TransferRequestDto(listOf(deviceId))) }
@@ -6627,7 +6478,5 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
         /** Spotify acknowledges a transfer before it has taken effect. */
         const val TRANSFER_SETTLE_MS = 700L
-        /** Songs a list moved to another device takes along. */
-        const val MOVE_LIST_MAX = 500
     }
 }
