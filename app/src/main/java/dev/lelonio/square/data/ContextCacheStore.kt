@@ -2,6 +2,8 @@ package dev.lelonio.square.data
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -44,38 +46,55 @@ class ContextCacheStore(context: Context) {
 
     private val dir = File(context.applicationContext.cacheDir, DIR_NAME)
     private val json = Json { ignoreUnknownKeys = true }
+    private val mutex = Mutex()
 
-    suspend fun read(uri: String): Entry? = withContext(Dispatchers.IO) {
-        val file = fileFor(uri)
-        if (!file.exists()) return@withContext null
-        // A half-written or outdated file is not worth a crash: dropping it
-        // costs one reload, and the next save repairs it.
-        val entry = runCatching { json.decodeFromString(Entry.serializer(), file.readText()) }
-            .onFailure { file.delete() }
-            .getOrNull()
-            ?.takeIf { it.savedAt > System.currentTimeMillis() - MAX_AGE_MS }
-            ?: return@withContext null
+    suspend fun read(uri: String): Entry? = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            val file = fileFor(uri)
+            if (!file.exists()) return@withContext null
+            // A half-written or outdated file is not worth a crash: dropping it
+            // costs one reload, and the next save repairs it.
+            val entry = runCatching { json.decodeFromString(Entry.serializer(), file.readText()) }
+                .onFailure { file.delete() }
+                .getOrNull()
+                ?.takeIf { it.savedAt > System.currentTimeMillis() - MAX_AGE_MS }
+                ?: return@withContext null
 
-        // Written before the entry carried what it is a copy of. Filled in
-        // here rather than left for the next full read: a playlist whose
-        // stored version is still current is never written again, so it would
-        // stay nameless for as long as it stays unchanged, and
-        // [tracksInPlaylists] would go on skipping it.
-        if (entry.uri.isEmpty()) {
-            val named = entry.copy(uri = uri)
-            runCatching { file.writeText(json.encodeToString(Entry.serializer(), named)) }
-            return@withContext named
+            // Written before the entry carried what it is a copy of. Filled in
+            // here rather than left for the next full read: a playlist whose
+            // stored version is still current is never written again, so it would
+            // stay nameless for as long as it stays unchanged, and
+            // [tracksInPlaylists] would go on skipping it.
+            if (entry.uri.isEmpty()) {
+                val named = entry.copy(uri = uri)
+                runCatching {
+                    file.writeText(json.encodeToString(Entry.serializer(), named))
+                    if (entry.savedAt > 0L) file.setLastModified(entry.savedAt)
+                }
+                return@withContext named
+            }
+            entry
         }
-        entry
     }
 
     suspend fun write(uri: String, tracks: List<CatalogTrack>, snapshotId: String?) =
-        withContext(Dispatchers.IO) {
-            if (tracks.isEmpty()) return@withContext
-            dir.mkdirs()
-            val entry = Entry(tracks, snapshotId, System.currentTimeMillis(), uri)
-            runCatching { fileFor(uri).writeText(json.encodeToString(Entry.serializer(), entry)) }
-            trim()
+        mutex.withLock {
+            withContext(Dispatchers.IO) {
+                if (tracks.isEmpty()) return@withContext
+                dir.mkdirs()
+                val entry = Entry(tracks, snapshotId, System.currentTimeMillis(), uri)
+                val target = fileFor(uri)
+                val tmp = File(dir, "${target.name}.tmp")
+                val encoded = json.encodeToString(Entry.serializer(), entry)
+                runCatching {
+                    tmp.writeText(encoded)
+                    if (!tmp.renameTo(target)) {
+                        target.writeText(encoded)
+                        tmp.delete()
+                    }
+                }.onFailure { tmp.delete() }
+                trim()
+            }
         }
 
     /**
@@ -126,20 +145,35 @@ class ContextCacheStore(context: Context) {
         }
     }
 
-    suspend fun remove(uri: String) = withContext(Dispatchers.IO) {
-        fileFor(uri).delete()
-        Unit
+    suspend fun remove(uri: String) = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            fileFor(uri).delete()
+            Unit
+        }
     }
 
-    suspend fun clear() = withContext(Dispatchers.IO) {
-        dir.deleteRecursively()
-        Unit
+    suspend fun clear() = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            dir.deleteRecursively()
+            Unit
+        }
     }
 
-    /** Oldest files go first, so a browsing session cannot fill the disk. */
+    /** Expired entries and oldest files go first, so a browsing session cannot fill the disk. */
     private fun trim() {
-        val files = dir.listFiles()?.sortedByDescending { it.lastModified() } ?: return
-        files.drop(MAX_ENTRIES).forEach { it.delete() }
+        val cutoff = System.currentTimeMillis() - MAX_AGE_MS
+        val files = dir.listFiles() ?: return
+        val live = mutableListOf<File>()
+        for (file in files) {
+            if (file.lastModified() <= cutoff) {
+                file.delete()
+            } else {
+                live += file
+            }
+        }
+        live.sortedByDescending { it.lastModified() }
+            .drop(MAX_ENTRIES)
+            .forEach { it.delete() }
     }
 
     // Hashed rather than sanitised: a URI is not a legal file name, and any
@@ -156,8 +190,8 @@ class ContextCacheStore(context: Context) {
          *
          * The snapshot check covers playlists exactly, but an album can be
          * relinked and an artist's top tracks change with no stamp to notice it
-         * by, so nothing is kept for more than a week.
+         * by, so nothing is kept for more than a month.
          */
-        const val MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
+        const val MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
     }
 }

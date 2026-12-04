@@ -1,6 +1,9 @@
 package dev.lelonio.square.data
 
+import kotlinx.serialization.Serializable
+
 /** Anything a search result can point at, flattened for the UI. */
+@Serializable
 data class SearchItem(
     val uri: String,
     val title: String,

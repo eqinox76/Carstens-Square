@@ -2332,9 +2332,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         container.playlistOrder.clear()
         // Somebody else's library must not be sitting in the cache when the
         // next account signs in.
+        inFlight?.cancel()
+        homeShelvesJob?.cancel()
+        missingCoversJob?.cancel()
+        savedAlbumsJob?.cancel()
+        savedShowsJob?.cancel()
+        followedArtistsJob?.cancel()
+        coverCache.clear()
         contextCache.clear()
-        viewModelScope.launch { container.contextCache.clear() }
+        viewModelScope.launch {
+            container.contextCache.clear()
+            container.startupCache.clear()
+        }
         librarySnapshotFile().delete()
+        val loader = getApplication<SquareApplication>().imageLoader
+        loader.memoryCache?.clear()
+        viewModelScope.launch(Dispatchers.IO) { runCatching { loader.diskCache?.clear() } }
+        _homeShelves.value = emptyList()
+        homeShelvesSettled.value = false
+        _savedAlbums.value = emptyList()
+        _savedShows.value = emptyList()
+        _followedArtists.value = emptyList()
         _playlist.value = PlaylistState()
         _feed.value = FeedState()
         _state.value = UiState.LoggedOut
@@ -2398,16 +2416,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // there for several seconds before the downloads appeared — the one
         // moment the app should be quickest, since everything it is about to
         // show is already on the phone.
-        if (dev.lelonio.square.playback.OfflineMode.active.value) {
+        val offline = dev.lelonio.square.playback.OfflineMode.active.value
+        if (offline) {
             offlineLibrary()?.let {
                 _state.value = it
                 return@launch
             }
         }
 
-        // The library last read, at once, while the session comes up; see
-        // LibrarySnapshot. Only online: offline the page is the downloads.
-        val snapshot = readLibrarySnapshot()
+        // The library and startup shelves last read, at once, while the session
+        // comes up; only online, since offline the page is the downloads.
+        val snapshot = if (offline) null else coroutineScope {
+            val lib = async { readLibrarySnapshot() }
+            val shelves = async { if (_homeShelves.value.isEmpty()) container.startupCache.readHomeShelves() else null }
+            val albums = async { if (_savedAlbums.value.isEmpty()) container.startupCache.readSavedAlbums() else null }
+            val shows = async { if (_savedShows.value.isEmpty()) container.startupCache.readSavedShows() else null }
+            val artists = async { if (_followedArtists.value.isEmpty()) container.startupCache.readFollowedArtists() else null }
+            shelves.await()?.takeIf { it.isNotEmpty() }?.let {
+                _homeShelves.value = it
+                homeShelvesSettled.value = true
+            }
+            albums.await()?.takeIf { it.isNotEmpty() }?.let { _savedAlbums.value = it }
+            shows.await()?.takeIf { it.isNotEmpty() }?.let { _savedShows.value = it }
+            artists.await()?.takeIf { it.isNotEmpty() }?.let { _followedArtists.value = it }
+            lib.await()
+        }
         _state.value = snapshot ?: UiState.Connecting
         if (!awaitEngine()) {
             // No session, so Spotify's shelves are not coming from this load.
@@ -2428,6 +2461,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         if (snapshot == null) _state.value = UiState.Loading
+        // Start Home and secondary library shelves concurrently with the
+        // rootlist fetch instead of serializing them behind playlists().
+        loadHomeShelves()
+        loadFriends()
+        loadFollowedArtists()
+        loadSavedAlbums()
+        loadSavedShows()
         // Bounded: with signal and no data these calls were left hanging, and
         // the page with them, for as long as the app was open.
         runCatching {
@@ -2438,12 +2478,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 keepLibrarySnapshot(it)
                 loadProfile()
                 loadMissingCovers()
-                // Spotify's own shelves, once there is a session to ask with.
-                loadHomeShelves()
-                loadFriends()
-                loadFollowedArtists()
-                loadSavedAlbums()
-                loadSavedShows()
                 // The pictures of whatever is downloaded, while there is a
                 // connection to fetch them with.
                 keepPageCovers()
@@ -2597,7 +2631,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .distinctBy { it.uri }
 
     /** Covers already looked up, so a second visit to the home page is free. */
-    private val coverCache = mutableMapOf<String, String>()
+    private val coverCache = ConcurrentHashMap<String, String>()
+    private var missingCoversJob: Job? = null
 
     /**
      * Fills in the covers the rootlist did not carry.
@@ -2608,26 +2643,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * after the page is already on screen, and a failure just leaves the
      * generated tile in place.
      */
-    private fun loadMissingCovers() = viewModelScope.launch {
-        val ready = _state.value as? UiState.Ready ?: return@launch
-        // A content:// address is a picker's grant from an earlier run, long
-        // since unreadable; see fetchUploadedCover.
-        val missing = ready.playlists.filter { it.artworkUrl == null || it.artworkUrl.startsWith("content://") }
-        if (missing.isEmpty()) return@launch
+    private fun loadMissingCovers() {
+        missingCoversJob?.cancel()
+        missingCoversJob = viewModelScope.launch {
+            val ready = _state.value as? UiState.Ready ?: return@launch
+            // A content:// address is a picker's grant from an earlier run, long
+            // since unreadable; see fetchUploadedCover.
+            val missing = ready.playlists.filter { it.artworkUrl == null || it.artworkUrl.startsWith("content://") }
+            if (missing.isEmpty()) return@launch
 
-        missing.forEach { playlist ->
-            val cover = coverCache[playlist.uri] ?: Catalog.playlistCover(playlist.uri)
-            if (cover.isNullOrEmpty()) return@forEach
-            coverCache[playlist.uri] = cover
+            var anyUpdated = false
+            missing.chunked(4).forEach { batch ->
+                val resolved = coroutineScope {
+                    batch.map { playlist ->
+                        async(Dispatchers.IO) {
+                            val cover = coverCache[playlist.uri] ?: Catalog.playlistCover(playlist.uri)
+                            if (cover.isNullOrEmpty()) null else playlist.uri to cover
+                        }
+                    }.awaitAll().filterNotNull().toMap()
+                }
+                if (resolved.isEmpty()) return@forEach
+                coverCache.putAll(resolved)
+                anyUpdated = true
 
-            // Re-read each time: the list can have been replaced by a refresh
-            // while these were being fetched, one at a time.
-            val current = _state.value as? UiState.Ready ?: return@launch
-            _state.value = current.copy(
-                playlists = current.playlists.map {
-                    if (it.uri == playlist.uri) it.copy(artworkUrl = cover) else it
-                },
-            )
+                // Re-read each time: the list can have been replaced by a refresh
+                // while these were being fetched.
+                val current = _state.value as? UiState.Ready ?: return@launch
+                _state.value = current.copy(
+                    playlists = current.playlists.map {
+                        val cover = resolved[it.uri]
+                        if (cover != null) it.copy(artworkUrl = cover) else it
+                    },
+                )
+            }
+            if (anyUpdated) {
+                (_state.value as? UiState.Ready)?.let { keepLibrarySnapshot(it) }
+            }
         }
     }
 
@@ -3347,6 +3398,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             shelvesBeforeOffline = emptyList()
             android.util.Log.i(TAG, "home: ${shelves.size} shelves from the gateway")
             _homeShelves.value = shelves
+            viewModelScope.launch { container.startupCache.writeHomeShelves(shelves) }
             // The browse pages as well: part of Home is on them; see loadBrowse.
             loadBrowse()
         }
@@ -6164,39 +6216,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * needs to be able to say which is which without reading URIs.
      */
     val savedAlbums: StateFlow<List<CatalogPlaylist>> = _savedAlbums.asStateFlow()
+    private var savedAlbumsJob: Job? = null
 
-    fun loadSavedAlbums() = viewModelScope.launch {
-        // The library through the gateway, as the web player reads it; the Web
-        // API only when it will not answer.
-        container.gateway.savedAlbums()?.let {
-            _savedAlbums.value = it
-            return@launch
-        }
-        if (!container.webApi.isReady) {
-            _savedAlbums.value = emptyList()
-            return@launch
-        }
-        runCatching {
-            val gathered = mutableListOf<CatalogPlaylist>()
-            var offset = 0
-            // Offset-paged, unlike the artists: walked to the end for the same
-            // reason, which is that a first page is not a library.
-            while (true) {
-                val page = container.api.savedAlbums(limit = ALBUM_PAGE, offset = offset)
-                gathered += page.items.mapNotNull { saved ->
-                    CatalogPlaylist(
-                        uri = saved.album.uri ?: return@mapNotNull null,
-                        name = saved.album.name,
-                        artworkUrl = saved.album.images.firstOrNull()?.url,
-                    )
-                }
-                if (page.items.size < ALBUM_PAGE) break
-                offset += ALBUM_PAGE
+    fun loadSavedAlbums(): Job {
+        savedAlbumsJob?.cancel()
+        return viewModelScope.launch {
+            // The library through the gateway, as the web player reads it; the Web
+            // API only when it will not answer.
+            container.gateway.savedAlbums()?.let { albums ->
+                _savedAlbums.value = albums
+                container.startupCache.writeSavedAlbums(albums)
+                return@launch
             }
-            gathered.distinctBy { it.uri }
-        }
-            .onSuccess { _savedAlbums.value = it }
-            .onFailure { android.util.Log.w(TAG, "saved albums unavailable: ${describe(it)}") }
+            if (!container.webApi.isReady) {
+                if (_savedAlbums.value.isEmpty()) _savedAlbums.value = emptyList()
+                return@launch
+            }
+            runCatching {
+                val gathered = mutableListOf<CatalogPlaylist>()
+                var offset = 0
+                // Offset-paged, unlike the artists: walked to the end for the same
+                // reason, which is that a first page is not a library.
+                while (true) {
+                    val page = container.api.savedAlbums(limit = ALBUM_PAGE, offset = offset)
+                    gathered += page.items.mapNotNull { saved ->
+                        CatalogPlaylist(
+                            uri = saved.album.uri ?: return@mapNotNull null,
+                            name = saved.album.name,
+                            artworkUrl = saved.album.images.firstOrNull()?.url,
+                        )
+                    }
+                    if (page.items.size < ALBUM_PAGE) break
+                    offset += ALBUM_PAGE
+                }
+                gathered.distinctBy { it.uri }
+            }
+                .onSuccess { albums ->
+                    _savedAlbums.value = albums
+                    container.startupCache.writeSavedAlbums(albums)
+                }
+                .onFailure { android.util.Log.w(TAG, "saved albums unavailable: ${describe(it)}") }
+        }.also { savedAlbumsJob = it }
     }
 
     private val _podcastShelves = MutableStateFlow<List<HomeShelf>>(emptyList())
@@ -6228,21 +6288,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The podcasts the account follows, for the library's chip of them. */
     val savedShows: StateFlow<List<CatalogPlaylist>> = _savedShows.asStateFlow()
+    private var savedShowsJob: Job? = null
 
-    fun loadSavedShows() = viewModelScope.launch {
-        _savedShows.value = runCatching { readSavedShows() }
-            .onFailure { android.util.Log.w(TAG, "followed shows unavailable: ${describe(it)}") }
-            .getOrDefault(emptyList())
+    fun loadSavedShows(): Job {
+        savedShowsJob?.cancel()
+        return viewModelScope.launch {
+            runCatching { readSavedShows() }
+                .onSuccess { shows ->
+                    if (shows != null) {
+                        _savedShows.value = shows
+                        container.startupCache.writeSavedShows(shows)
+                    }
+                }
+                .onFailure { android.util.Log.w(TAG, "followed shows unavailable: ${describe(it)}") }
+        }.also { savedShowsJob = it }
     }
 
-    /** From Spotify's library page for them. */
-    private suspend fun readSavedShows(): List<CatalogPlaylist> {
-        if (!awaitEngine()) return emptyList()
+    /** From Spotify's library page for them; null when offline or the first page failed. */
+    private suspend fun readSavedShows(): List<CatalogPlaylist>? {
+        if (!awaitEngine()) return null
         val gathered = mutableListOf<CatalogPlaylist>()
         while (gathered.size < MAX_SHOWS) {
-            val page = container.gateway.followedShows(offset = gathered.size)
-                ?.let(dev.lelonio.square.data.SpotifyPodcasts::parseFollowed)
-                ?: break
+            val raw = container.gateway.followedShows(offset = gathered.size)
+                ?: return if (gathered.isEmpty()) null else gathered.distinctBy { it.uri }
+            val page = dev.lelonio.square.data.SpotifyPodcasts.parseFollowed(raw)
+                ?: return if (gathered.isEmpty()) null else gathered.distinctBy { it.uri }
             gathered += page
             if (page.isEmpty()) break
         }
@@ -6268,7 +6338,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (System.currentTimeMillis() - newEpisodesAt < NEW_EPISODES_FRESH_MS) return
         newEpisodesJob = viewModelScope.launch {
             val episodes = runCatching {
-                val shows = _savedShows.value.ifEmpty { readSavedShows().also { _savedShows.value = it } }
+                val shows = _savedShows.value.ifEmpty {
+                    readSavedShows()?.also { _savedShows.value = it }.orEmpty()
+                }
                 val since = java.time.Instant.now().minus(java.time.Duration.ofDays(NEW_EPISODES_DAYS)).toString()
                 withContext(Dispatchers.IO) {
                     shows.take(MAX_SHOWS_ASKED).chunked(SHOWS_AT_ONCE).flatMap { batch ->
@@ -6299,35 +6371,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The artists this account follows, for the library. */
     val followedArtists: StateFlow<List<SearchItem>> = _followedArtists.asStateFlow()
+    private var followedArtistsJob: Job? = null
 
-    fun loadFollowedArtists() = viewModelScope.launch {
-        // The gateway first: it answers for anyone signed in, and without an
-        // application of one's own it is the only thing that does.
-        val fromLibrary = container.gateway.followedArtists()
-        if (fromLibrary == null && !container.webApi.isReady) {
-            _followedArtists.value = emptyList()
-            return@launch
-        }
-        runCatching {
-            (fromLibrary ?: followedReleaseRepository.webArtists()).mapNotNull { artist ->
-                SearchItem(
-                    uri = artist.uri ?: return@mapNotNull null,
-                    title = artist.name, subtitle = "",
-                    artworkUrl = artist.images.firstOrNull()?.url,
-                )
-            }.sortedBy { it.title.lowercase() }
-        }
-            .onSuccess { _followedArtists.value = it }
-            .onFailure {
-                android.util.Log.w(TAG, "followed artists unavailable: ${describe(it)}")
-                // 403 here has one cause: an application connected before the
-                // follow permissions were asked for. The token is valid and
-                // will never be allowed to read this, so the way out is the
-                // same one an expired session takes — sign in again, once.
-                if (describe(it).contains("403")) {
-                    _webApi.value = _webApi.value.copy(expired = true)
-                }
+    fun loadFollowedArtists(): Job {
+        followedArtistsJob?.cancel()
+        return viewModelScope.launch {
+            // The gateway first: it answers for anyone signed in, and without an
+            // application of one's own it is the only thing that does.
+            val fromLibrary = container.gateway.followedArtists()
+            if (fromLibrary == null && !container.webApi.isReady) {
+                if (_followedArtists.value.isEmpty()) _followedArtists.value = emptyList()
+                return@launch
             }
+            runCatching {
+                (fromLibrary ?: followedReleaseRepository.webArtists()).mapNotNull { artist ->
+                    SearchItem(
+                        uri = artist.uri ?: return@mapNotNull null,
+                        title = artist.name, subtitle = "",
+                        artworkUrl = artist.images.firstOrNull()?.url,
+                    )
+                }.sortedBy { it.title.lowercase() }
+            }
+                .onSuccess { artists ->
+                    _followedArtists.value = artists
+                    container.startupCache.writeFollowedArtists(artists)
+                }
+                .onFailure {
+                    android.util.Log.w(TAG, "followed artists unavailable: ${describe(it)}")
+                    // 403 here has one cause: an application connected before the
+                    // follow permissions were asked for. The token is valid and
+                    // will never be allowed to read this, so the way out is the
+                    // same one an expired session takes — sign in again, once.
+                    if (describe(it).contains("403")) {
+                        _webApi.value = _webApi.value.copy(expired = true)
+                    }
+                }
+        }.also { followedArtistsJob = it }
     }
 
     /**

@@ -1,5 +1,6 @@
 package dev.lelonio.square.data
 
+import kotlinx.serialization.Serializable
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -10,6 +11,7 @@ import org.json.JSONObject
  * playlists are already readable through the access point; "Made for you", the
  * daily mixes and the rest are assembled per listener and exist nowhere else.
  */
+@Serializable
 data class HomeShelf(
     val title: String,
     val items: List<CatalogPlaylist>,

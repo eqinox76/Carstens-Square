@@ -214,6 +214,11 @@ class SquareApplication : Application(), ImageLoaderFactory {
     /** Track lists already resolved, so reopening a playlist is not a reload. */
     val contextCache: ContextCacheStore by lazy { ContextCacheStore(this) }
 
+    /** Snapshots of home shelves and library lists for instant cold-start rendering. */
+    val startupCache: dev.lelonio.square.data.StartupCacheStore by lazy {
+        dev.lelonio.square.data.StartupCacheStore(this)
+    }
+
     /**
      * The user's own Spotify application. Web API calls go through it so they
      * are metered against a quota nobody else shares — see [WebApiAccount].
@@ -244,7 +249,7 @@ class SquareApplication : Application(), ImageLoaderFactory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("image_cache"))
-                    .maxSizePercent(0.02)
+                    .maxSizeBytes(150L * 1024 * 1024)
                     .build()
             }
             .allowHardware(true)
