@@ -53,3 +53,8 @@ This fork strips upstream Square down to a minimal build tailored for a single *
 - **Removed:**
   - Scroll-driven inline/collapsed bottom bar transition (`FloatingTabBar`, `GeometricFloatingTabBar`, `FoldGeometry`, `GooeyTransition`, `ScrollActivity` fold/top callbacks, `barFolds` preference in [`GlassStore`](../app/src/main/java/dev/lelonio/square/data/GlassStore.kt), and the "Bar folds away" toggle in [`SettingsScreen`](../app/src/main/java/dev/lelonio/square/ui/settings/SettingsScreen.kt)).
 - **Kept:** Persistent always-expanded [`FloatingMiniPlayer`](../app/src/main/java/dev/lelonio/square/ui/player/FloatingMiniPlayer.kt) (artwork, track/artist, Skip Forward + Play/Pause buttons, progress bar) stacked above the full 5-tab [`SquareBottomBar`](../app/src/main/java/dev/lelonio/square/ui/glass/SquareBottomBar.kt) / [`LiquidBottomTabs`](../app/src/main/java/dev/lelonio/square/ui/glass/LiquidBottomTabs.kt), including the Search tab to search input field morph.
+
+## 9. Settings Support / Donation Links
+- **Removed:**
+  - Ko-fi "Support development" tile in [`SettingsScreen`](../app/src/main/java/dev/lelonio/square/ui/settings/SettingsScreen.kt) (`SettingsIndex` / `SupportTile`), the Ko-fi row under "Developed by" in `SettingsPage.About`, `KOFI_URL`, and the `support_development` string.
+- **Kept:** Developer GitHub attribution row and Help/Feedback links in `SettingsPage.About`.
