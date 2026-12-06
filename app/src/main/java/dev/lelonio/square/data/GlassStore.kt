@@ -88,7 +88,6 @@ class GlassStore(private val context: Context) {
             .putString(KEY_PROFILE, profile.key)
             .apply()
         _config.value = read()
-        _barFolds.value = prefs.getBoolean(KEY_BAR_FOLDS, true)
     }
 
     fun setVibrancy(value: Float) = putFloat(KEY_VIBRANCY, value)
@@ -155,21 +154,6 @@ class GlassStore(private val context: Context) {
 
     fun setTintStrength(value: Float) = putFloat(KEY_TINT_STRENGTH, value)
 
-
-    /**
-     * Whether the bottom bar folds away as you scroll.
-     *
-     * Kept here rather than with the other UI preferences because it is the same
-     * decision as the rest of this file: the fold is the app's most expensive
-     * animation — a shared element travelling, a gooey layer, and glass whose
-     * bounds change on every frame of it — and switching it off is the largest
-     * single thing a phone that struggles can be given back.
-     */
-    fun setBarFolds(value: Boolean) = putBoolean(KEY_BAR_FOLDS, value)
-
-    private val _barFolds = MutableStateFlow(prefs.getBoolean(KEY_BAR_FOLDS, true))
-    val barFolds: StateFlow<Boolean> = _barFolds.asStateFlow()
-
     /** Back to the profile as it comes, with nothing moved. */
     fun reset() {
         prefs.edit()
@@ -177,7 +161,6 @@ class GlassStore(private val context: Context) {
             .putString(KEY_PROFILE, _profile.value.key)
             .apply()
         _config.value = read()
-        _barFolds.value = prefs.getBoolean(KEY_BAR_FOLDS, true)
     }
 
     /** True while any of the numbers differ from the chosen profile's own. */
@@ -192,7 +175,6 @@ class GlassStore(private val context: Context) {
     private fun putBoolean(key: String, value: Boolean) {
         prefs.edit().putBoolean(key, value).apply()
         _config.value = read()
-        _barFolds.value = prefs.getBoolean(KEY_BAR_FOLDS, true)
     }
 
     /**
@@ -253,7 +235,6 @@ class GlassStore(private val context: Context) {
         const val KEY_PLAYER = "player"
         const val KEY_MINI_PLAYER = "mini_player"
         const val KEY_NAV_BAR = "nav_bar"
-        const val KEY_BAR_FOLDS = "bar_folds"
         const val KEY_PUCK = "puck"
         const val KEY_TINT_HUE = "tint_hue"
         const val KEY_TINT_SYSTEM = "tint_system"

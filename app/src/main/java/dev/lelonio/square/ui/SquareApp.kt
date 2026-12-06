@@ -8,12 +8,11 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -59,10 +57,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
 import com.adamglin.phosphoricons.fill.XCircle
-import dev.lelonio.square.ui.glass.floatingtabbar.FloatingTabBar
-import dev.lelonio.square.ui.glass.floatingtabbar.sharedSearchTab
-import dev.lelonio.square.ui.glass.floatingtabbar.FloatingTabBarDefaults
-import dev.lelonio.square.ui.glass.floatingtabbar.rememberFloatingTabBarScrollConnection
+import dev.lelonio.square.ui.glass.SquareBottomBar
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.em
 import dev.lelonio.square.ui.glass.liquidGlass
@@ -81,7 +76,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -93,7 +87,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.compose.ui.platform.LocalContext
-import dev.lelonio.square.ui.glass.backdrop.Backdrop
 import dev.lelonio.square.ui.glass.backdrop.backdrops.layerBackdrop
 import dev.lelonio.square.ui.glass.backdrop.backdrops.rememberLayerBackdrop
 import dev.lelonio.square.R
@@ -106,7 +99,6 @@ import dev.lelonio.square.ui.glass.LiquidBottomTab
 import dev.lelonio.square.ui.browse.NewScreen
 import dev.lelonio.square.ui.browse.RadioScreen
 import dev.lelonio.square.ui.glass.LiquidBottomTabs
-import dev.lelonio.square.ui.glass.LiquidButton
 import dev.lelonio.square.ui.home.HomeScreen
 import dev.lelonio.square.ui.library.LibraryScreen
 import dev.lelonio.square.ui.library.PlaylistScreen
@@ -164,20 +156,12 @@ import com.adamglin.phosphoricons.Fill
 import com.adamglin.phosphoricons.Bold
 import com.adamglin.phosphoricons.Regular
 import com.adamglin.phosphoricons.fill.House
-import com.adamglin.phosphoricons.fill.MagnifyingGlass
 import com.adamglin.phosphoricons.fill.MusicNotes
-import com.adamglin.phosphoricons.bold.House
-import com.adamglin.phosphoricons.bold.MusicNotes
-import com.adamglin.phosphoricons.bold.SquaresFour
-import com.adamglin.phosphoricons.bold.Broadcast
 import com.adamglin.phosphoricons.bold.MagnifyingGlass
 import com.adamglin.phosphoricons.fill.SquaresFour
 import com.adamglin.phosphoricons.fill.Broadcast
-import com.adamglin.phosphoricons.regular.SquaresFour
 import com.adamglin.phosphoricons.regular.Broadcast
-import com.adamglin.phosphoricons.regular.House
 import com.adamglin.phosphoricons.regular.MagnifyingGlass
-import com.adamglin.phosphoricons.regular.MusicNotes
 
 /** A name being asked for: null playlist means one that does not exist yet. */
 private data class NamingRequest(val playlist: CatalogPlaylist?)
@@ -260,73 +244,71 @@ private fun neutralTabInk(): Color = dev.lelonio.square.ui.theme.inkOn(
     if (dev.lelonio.square.ui.theme.lightPage()) Color(0xFFFAFAFA) else Color(0xFF23232A),
 )
 
-/** Roughly what the search circle takes: the row's height, which is its own. */
-private val SearchCircle = 58.dp
-
-/**
- * The bar's own inset, and the size of a glyph in it.
- *
- * Both measured off the reference: at its scale the bar holds its slots 3.9px
- * clear of its ends and draws a 21px glyph in a 50px-tall bar, which is 5dp and
- * 25dp at this one.
- */
-private val BarInset = 6.dp
 private val TabIcon = 26.dp
+
+private enum class BottomTab(
+    val route: String,
+    @param:StringRes val label: Int,
+    val icon: ImageVector,
+) {
+    HOME(Routes.HOME, R.string.home, PhosphorIcons.Fill.House),
+    NEW(Routes.NEW, R.string.tab_new, PhosphorIcons.Fill.SquaresFour),
+    RADIO(Routes.RADIO, R.string.tab_radio, PhosphorIcons.Fill.Broadcast),
+    LIBRARY(Routes.LIBRARY, R.string.library, PhosphorIcons.Fill.MusicNotes),
+    // Heavy rather than solid: a filled magnifier reads as a blob at this size,
+    // and it is the one glyph here whose shape is the whole of its meaning.
+    SEARCH(Routes.SEARCH, R.string.search, PhosphorIcons.Bold.MagnifyingGlass),
+}
+
+@Composable
+private fun BarTabLabel(@StringRes label: Int, color: Color) {
+    Text(
+        stringResource(label),
+        fontSize = 9.sp,
+        lineHeight = 11.sp,
+        style = LocalTextStyle.current.copy(
+            platformStyle = androidx.compose.ui.text.PlatformTextStyle(
+                includeFontPadding = false,
+            ),
+            lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+                alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+                trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
+            ),
+        ),
+        fontWeight = FontWeight.Bold,
+        color = color,
+    )
+}
 
 /**
  * One place in the bar's tab row.
  *
- * A thin wrapper over the catalog's own tab so the four of them are not four
- * copies of the same eight lines. The colours are the app's: the place you are
+ * A thin wrapper over the catalog's own tab so the five of them are not five
+ * copies of the same lines. The colours are the app's: the place you are
  * takes the accent the cover gave the theme, and the rest are the bar's white
  * with the page's colour in it.
  */
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.BarTab(
     @StringRes label: Int,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     selected: Boolean,
     accent: Color,
     ink: Color,
-    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    LiquidBottomTab(onClick = onClick, modifier = modifier) {
+    LiquidBottomTab(onClick = onClick) {
         Icon(
             icon,
             contentDescription = stringResource(label),
             tint = if (selected) accent else ink,
             modifier = Modifier.size(TabIcon),
         )
-        Text(
-            stringResource(label),
-            fontSize = 9.sp,
-            lineHeight = 11.sp,
-            style = LocalTextStyle.current.copy(
-                platformStyle = androidx.compose.ui.text.PlatformTextStyle(
-                    includeFontPadding = false,
-                ),
-                lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
-                    alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
-                    trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
-                ),
-            ),
-            fontWeight = FontWeight.Bold,
-            color = if (selected) accent else ink,
-        )
+        BarTabLabel(label, color = if (selected) accent else ink)
     }
 }
 
-/**
- * The folded bar's search button.
- *
- * A key of its own rather than the search route's: the route belongs to the tab
- * now, and a standalone sharing that key would be reported as the selected tab
- * and light up beside itself.
- */
-private const val SEARCH_CIRCLE = "search-circle"
-
-/** How tall the open bar stands; measured off the reference. See barMargin. */
+/** How tall the bottom bar stands; measured off the reference. */
 private val BarHeight = 61.dp
 
 /** The pages that are somewhere you are, rather than somewhere you went. */
@@ -1181,33 +1163,8 @@ fun SquareApp(
             onAnswered = viewModel::onLocalPermissionAnswered,
         )
 
-        // What folds the bar, and what tells the glass the page is moving. Built
-        // here rather than beside the bar because both of those are read at the
-        // top of the app: the glass configuration is provided from this scope.
-        // The bar never folds itself: what folds it is the connection below,
-        // which knows something the library's own does not — whether the page
-        // has any more room above it.
-        val tabBarScroll = rememberFloatingTabBarScrollConnection(
-            inlineBehavior = dev.lelonio.square.ui.glass.floatingtabbar
-                .FloatingTabBarInlineBehavior.Never,
-        )
-        val foldThresholdPx = with(LocalDensity.current) { 50.dp.toPx() }
-        // Beside the bar's own rather than inside it; see ScrollActivity.
-        // On its side the phone has height for one row of bar, not two: the
-        // bar stays folded — the page's own tab, the song, search — and opens
-        // only when its tab is tapped, never by itself at the top of a page.
-        val sideways = rememberUpdatedState(landscape)
-        LaunchedEffect(landscape) { if (landscape) tabBarScroll.inline() }
-        val scrollActivity = remember(tabBarScroll, foldThresholdPx) {
-            dev.lelonio.square.ui.glass.ScrollActivity(
-                onFold = { tabBarScroll.inline() },
-                // Only at the top. Scrolling up in the middle of a list leaves
-                // the bar where it is: it went away because the reader is
-                // reading, and it comes back when they have finished.
-                onTop = { if (!sideways.value) tabBarScroll.expand() },
-                foldThresholdPx = foldThresholdPx,
-            )
-        }
+        // Tells the glass the page is moving; see ScrollActivity.
+        val scrollActivity = remember { dev.lelonio.square.ui.glass.ScrollActivity() }
         // Held as a lambda so a scroll starting or stopping costs no
         // recomposition of the app: the surfaces ask during draw.
         // And still again while a screen is arriving or leaving. A push is not a
@@ -1267,28 +1224,23 @@ fun SquareApp(
                 // stopped being where you were. A page opened from a tab belongs
                 // to it until you choose another one, which is also what makes
                 // the back arrow's destination legible before you press it.
-                // Only the two that have one: search is a circle beside the tabs
-                // and grows into the field rather than being somewhere you are,
-                // so it is the bar's search mode that shows it, not a selection.
-                // Naming it here instead left a page opened from a search result
-                // with the search key selected and no tab to put it on — nothing
-                // lit again, by a different route.
                 var activeTab by rememberSaveable { mutableStateOf(Routes.HOME) }
+                var lastNonSearchTab by rememberSaveable { mutableStateOf(Routes.HOME) }
                 /**
                  * Whether the bar is currently the search field.
                  *
                  * Not the same question as "is the search page on screen": the
-                 * page stays while the field goes, which is what tapping the
-                 * search tab a second time does — the results are still there to
-                 * read, the keyboard and the field are out of the way, and the
-                 * bar is a bar again. Reset on the way out of the page, so
-                 * coming back to search opens typing-ready as it did the first
-                 * time.
+                 * page stays while the field goes. Reset on the way out of the
+                 * page, so coming back to search opens typing-ready as it did
+                 * the first time.
                  */
                 var searchOpen by rememberSaveable { mutableStateOf(false) }
 
                 LaunchedEffect(route) {
-                    if (route in TAB_ROUTES) activeTab = route.orEmpty()
+                    if (route in TAB_ROUTES) {
+                        activeTab = route.orEmpty()
+                        if (route != Routes.SEARCH) lastNonSearchTab = route.orEmpty()
+                    }
                     if (route != Routes.SEARCH) searchOpen = false
                 }
 
@@ -1431,7 +1383,6 @@ fun SquareApp(
 
                     Box(
                         Modifier
-                            .nestedScroll(tabBarScroll)
                             .nestedScroll(scrollActivity)
                             // Touching the page puts the keyboard away.
                             //
@@ -2020,9 +1971,7 @@ fun SquareApp(
                             alpha = (1f - expand.value * 3f).coerceIn(0f, 1f) * chrome
                         }
                         .onSizeChanged {
-                            if (!tabBarScroll.isInline) {
-                                measuredBarHeight.value = with(density) { it.height.toDp() }
-                            }
+                            measuredBarHeight.value = with(density) { it.height.toDp() }
                         },
                 ) {
                     // The material comes from the settings now, provided once at
@@ -2084,17 +2033,7 @@ fun SquareApp(
                     } else {
                         glassConfig.copy(style = flat)
                     }
-                    // Nothing special while the bar changes shape.
-                    //
-                    // Two things were tried there and both were worse than what
-                    // they fixed. Taking the glass away for the length of the
-                    // fold was the cheapest and you could see it go. Holding the
-                    // last capture instead was invisible while it lasted, but
-                    // the bar's two states are two different pieces of
-                    // composition, so the fresh capture arrives on a node that
-                    // has just been created and the correction is a cut nothing
-                    // can fade. The glass simply keeps working.
-                    val barShape = androidx.compose.foundation.shape.RoundedCornerShape(percent = 50)
+                    val barShape = RoundedCornerShape(percent = 50)
 
                     val barGlass = Modifier.liquidGlass(
                         config = barConfig,
@@ -2118,115 +2057,11 @@ fun SquareApp(
                     val playerTravelPx = with(density) {
                         (LocalConfiguration.current.screenHeightDp.dp - MiniPlayerHeight).toPx()
                     }
-                    val accessory: (@Composable androidx.compose.animation.SharedTransitionScope.(
-                        Modifier,
-                        androidx.compose.animation.AnimatedVisibilityScope,
-                    ) -> Unit)? = if (playback.hasItem) {
-                        { accessoryModifier, _ ->
-                            FloatingMiniPlayer(
-                                state = if (djSpeaking) playerState else playback,
-                                djSpeaking = djSpeaking,
-                                positionMs = positionMs,
-                                remoteLabel = remote?.takeIf { showConnectedDevice }?.let { remoteLabel },
-                                modifier = accessoryModifier
-                                    .fillMaxWidth()
-                                    .then(pillGlass)
-                                    // Up to open the player, as it always was.
-                                    // The pill's own drag detector locks to the
-                                    // horizontal after the touch slop, so a
-                                    // vertical pull never reached it and the
-                                    // gesture landed on nothing — the sheet's
-                                    // collapsed half, which used to carry this,
-                                    // is empty now that what is playing lives in
-                                    // the bar.
-                                    .draggable(
-                                        state = rememberDraggableState { delta ->
-                                            scope.launch {
-                                                val travel = playerTravelPx
-                                                if (travel > 0f) {
-                                                    expand.snapTo(
-                                                        (expand.value - delta / travel)
-                                                            .coerceIn(0f, 1f),
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        orientation = androidx.compose.foundation.gestures.Orientation.Vertical,
-                                        onDragStopped = { velocity ->
-                                            scope.launch {
-                                                val target = when {
-                                                    velocity < -800f -> 1f
-                                                    velocity > 800f -> 0f
-                                                    expand.value > 0.4f -> 1f
-                                                    else -> 0f
-                                                }
-                                                expand.animateTo(target, expandSpec)
-                                            }
-                                        },
-                                    ),
-                                inline = dev.lelonio.square.ui.glass.floatingtabbar.LocalFloatingTabBarInline.current,
-                                collapseProgress = dev.lelonio.square.ui.glass.floatingtabbar.LocalFloatingTabBarCollapseProgress.current?.invoke(),
-                                onClick = {
-                                    scope.launch { expand.animateTo(1f, expandSpec) }
-                                },
-                                onTogglePlay = {
-                                    if (remote != null) {
-                                        val playing = remote?.playing == true
-                                        onRemote { id ->
-                                            if (playing) RemoteConnect.pause(id)
-                                            else RemoteConnect.play(id)
-                                        }
-                                    } else {
-                                        onPlayerAction { it.togglePlay() }
-                                    }
-                                },
-                                onNext = {
-                                    if (remote != null) onRemote(RemoteConnect::next)
-                                    else onPlayerAction { it.seekToNextMediaItem() }
-                                },
-                                onPrevious = {
-                                    if (remote != null) onRemote(RemoteConnect::previous)
-                                    else onPlayerAction { it.seekToPrevious() }
-                                },
-                                onSeek = { positionMillis -> onPlayerAction { it.seekTo(positionMillis) } },
-                            )
-                        }
-                    } else {
-                        null
-                    }
 
                     // Before anything is drawn for real; see GlassWarmUp.
                     dev.lelonio.square.ui.glass.GlassWarmUp(pageBackdrop)
-                    // Two tabs and a circle beside them: the capsule takes what
-                    // is left of the row once the circle has its 80dp, and never
-                    // more than the 88dp a tab is designed for. Without this the
-                    // bar stretched to the screen and the tabs floated in it.
-                    // Measured off the reference, at its own density: a tab is
-                    // 88dp wide, the row is inset 16 while folded and 26 while
-                    // open, and everything is spaced by 8. Two tabs make a
-                    // narrower capsule than its three do, and the row centres
-                    // itself — which is the point of measuring the parts rather
-                    // than the whole.
-                    // Measured off the reference frame (314 px wide, bar 299 px
-                    // of it): the bar leaves about the same margin either side
-                    // as a tab is tall is wide — 17dp here once its own width is
-                    // taken off the screen. Folded it pulls in slightly, which
-                    // is what the reference does too.
-                    // Measured off the recording of the reference running on
-                    // this phone: 27 video pixels of a 720-wide capture, which
-                    // is 16dp here, and the same on both sides in both states.
                     val barMargin = 16.dp
-
-                    // What one of the four gets, once the row's own margins and
-                    // the search circle beside it have been taken off. Measured
-                    // from the screen rather than fixed: four labels and a circle
-                    // on a narrow phone is exactly where a constant starts
-                    // pushing the last tab off the end.
-                    // The app's accent, which is the playing cover's own. Only
-                    // the faint tint of the other tabs comes from it now; see
-                    // barInk below.
                     val songAccent = MaterialTheme.colorScheme.primary
-
 
                     // And the white the rest of the bar is drawn in: never a
                     // pure one. The reference tints its icons with the colour of
@@ -2302,462 +2137,191 @@ fun SquareApp(
                         Color(grey, grey, grey, alpha)
                     }
 
-                    // Searching opens the bar and keeps it open.
-                    //
-                    // The field is in the bar, so arriving at search with the bar
-                    // already folded left the search page with nowhere to type
-                    // and no sign that unfolding the bar was what you had to do.
-                    // And once open it stays: it used to fold on the way down the
-                    // results and come back on the way up, taking the field with
-                    // it each time and bringing the keyboard back up on every
-                    // scroll.
-                    // And the same lock serves the setting: a bar told not to
-                    // fold is a bar whose scrolling is not allowed to change it.
-                    val barFolds by glassStore.barFolds.collectAsStateWithLifecycle()
-                    LaunchedEffect(searching, barFolds) {
-                        if (searching || !barFolds) tabBarScroll.expand()
-                    }
-
                     // The bar and the mini player are fixed-height glass: at the
                     // largest system font sizes their labels outgrew them and
                     // were cut through the middle (#193, #197). Pages scale
                     // with the setting; the bar stops a little past default.
                     dev.lelonio.square.ui.theme.CappedFontScale {
-                    FloatingTabBar(
-                        // The page's own tab. The bar keeps this tab when it
-                        // folds and finds it by matching this key.
-                        //
-                        // Except search, which folds into the circle rather
-                        // than beside it: the circle is always there in the
-                        // folded bar, so keeping the search tab as well put two
-                        // magnifiers side by side on any page opened from the
-                        // results. Given the circle's key, the bar keeps the
-                        // last place before search instead, as the reference
-                        // does, and lights the circle.
-                        selectedTabKey = if (activeTab == Routes.SEARCH) SEARCH_CIRCLE else activeTab,
-                        scrollConnection = tabBarScroll,
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = barMargin)
                             .padding(bottom = navBar + 8.dp),
-                        // Where the glass goes in. The library applies this after
-                        // its own background and before its padding, which is
-                        // exactly the seam a pane of glass belongs in: the
-                        // surfaces below draw nothing of their own — see the
-                        // transparent colours — and this is what they are made
-                        // of.
-                        tabBarContentModifier = barGlass,
-                        colors = FloatingTabBarDefaults.colors(
-                            // A film over the glass, not nothing.
-                            //
-                            // The bar was left transparent so the glass alone
-                            // made it, and over a dark page that is very nearly
-                            // black — which leaves a dark puck with nothing to be
-                            // darker than. The reference's bar is a lighter
-                            // surface for exactly this reason: it is what its lit
-                            // slot is cut out of.
-                            backgroundColor = GlassFilm,
-                            accessoryBackgroundColor = GlassFilm,
-                            selectedTabBackgroundColor = puckWash,
-                            selectedStandaloneTabBackgroundColor = puckWash,
-                        ),
-                        sizes = FloatingTabBarDefaults.sizes(
-                            // Measured off the reference running on this phone;
-                            // see the notes on barMargin.
-                            // What separates the lit slot from the bar's own
-                            // edge. Measured off the reference: its puck stands
-                            // four fifths of the bar's height, which is six
-                            // points of glass above and below it.
-                            tabBarContentPadding = PaddingValues(
-                                vertical = 6.dp,
-                                horizontal = 2.dp,
-                            ),
-                            // Measured off Music OS 26 on this phone, which is
-                            // the bar this one is trying to be: its row stands
-                            // 61dp, its glyphs are 26, and the circle beside the
-                            // pill is as tall as the pill is. The library sizes
-                            // that circle off the row for us, so the only
-                            // numbers here are the paddings that make the row
-                            // that tall.
-                            tabExpandedContentPadding = PaddingValues(
-                                vertical = 8.dp,
-                                horizontal = 14.dp,
-                            ),
-                            tabInlineContentPadding = PaddingValues(14.dp),
-                            componentSpacing = 14.dp,
-                        ),
-                        // The tab group is the catalog's own component, as it
-                        // ships it: the pill, the four tabs and the indicator
-                        // that can be dragged between them. The bar around it —
-                        // the fold, the mini player, the search circle — is
-                        // still the library's.
-                        expandedTabs = { tabsModifier, tabsVisibility ->
-                            // The bar's own configuration, not the app's.
-                            //
-                            // The component reads the glass settings from
-                            // composition, and the setting that governs this
-                            // surface is the one for the navigation bar — so a
-                            // listener who turns the glass off there gets a flat
-                            // bar, exactly as they do for the mini player and the
-                            // player's own panes.
-                            val tabRoutes = remember {
-                                listOf(
-                                    Routes.HOME,
-                                    Routes.NEW,
-                                    Routes.RADIO,
-                                    Routes.LIBRARY,
-                                    Routes.SEARCH,
-                                )
-                            }
-                            val here = tabRoutes.indexOf(activeTab).coerceAtLeast(0)
-                            // Stable, or the component throws away the state it
-                            // keys on this and the indicator stops animating.
-                            val hereState = rememberUpdatedState(here)
-                            val selectedTabIndex = remember { { hereState.value } }
-                            // The catalog's component as this app carries it:
-                            // same code, with its shell made of the app's own
-                            // glass so the bar answers the listener's settings
-                            // like every other pane. See LiquidBottomTabs.
-                            CompositionLocalProvider(
-                                dev.lelonio.square.ui.glass.LocalGlassEffectConfig provides barConfig,
-                            ) {
-                            LiquidBottomTabs(
-                                selectedTabIndex = selectedTabIndex,
-                                onTabSelected = { index ->
-                                    viewModel.clearPageHistory()
-                                    if (tabRoutes[index] == Routes.SEARCH) searchOpen = true
-                                    navController.switchTab(tabRoutes[index])
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        if (playback.hasItem) {
+                            FloatingMiniPlayer(
+                                state = if (djSpeaking) playerState else playback,
+                                djSpeaking = djSpeaking,
+                                positionMs = positionMs,
+                                remoteLabel = remote?.takeIf { showConnectedDevice }?.let { remoteLabel },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(GlassFilm, barShape)
+                                    .clip(barShape)
+                                    .then(pillGlass)
+                                    // Up to open the player, as it always was.
+                                    // The pill's own drag detector locks to the
+                                    // horizontal after the touch slop, so a
+                                    // vertical pull never reached it and the
+                                    // gesture landed on nothing — the sheet's
+                                    // collapsed half, which used to carry this,
+                                    // is empty now that what is playing lives in
+                                    // the bar.
+                                    .draggable(
+                                        state = rememberDraggableState { delta ->
+                                            scope.launch {
+                                                val travel = playerTravelPx
+                                                if (travel > 0f) {
+                                                    expand.snapTo(
+                                                        (expand.value - delta / travel)
+                                                            .coerceIn(0f, 1f),
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        orientation = androidx.compose.foundation.gestures.Orientation.Vertical,
+                                        onDragStopped = { velocity ->
+                                            scope.launch {
+                                                val target = when {
+                                                    velocity < -800f -> 1f
+                                                    velocity > 800f -> 0f
+                                                    expand.value > 0.4f -> 1f
+                                                    else -> 0f
+                                                }
+                                                expand.animateTo(target, expandSpec)
+                                            }
+                                        },
+                                    ),
+                                onClick = {
+                                    scope.launch { expand.animateTo(1f, expandSpec) }
                                 },
-                                backdrop = pageBackdrop,
-                                tabsCount = tabRoutes.size,
-                                accentColor = tabAccent,
-                                containerColor = GlassFilm,
-                                // Darker than the bar, not lighter: the mark is
-                                // cut into the glass rather than stuck on it.
-                                // Still the listener's own slider — at zero the
-                                // row goes unmarked.
-                                indicatorColor = puckWash,
-                                height = BarHeight,
-                                // Under half the height, or the refraction from
-                                // the two long edges meets in the middle and
-                                // draws a seam across the capsule.
-                                lensDepth = 20.dp,
-                                // Nothing is lit while the page on screen is not
-                                // one of these four; search is a place of its
-                                // own.
-                                indicatorVisible = activeTab in tabRoutes,
-                                modifier = tabsModifier,
-                                drawContainer = !dev.lelonio.square.ui.glass.floatingtabbar.LocalGeometricFloatingTabBar.current,
-                            ) {
-                                BarTab(
-                                    R.string.home,
-                                    PhosphorIcons.Fill.House,
-                                    activeTab == Routes.HOME,
-                                    tabAccent,
-                                    barInk,
+                                onTogglePlay = {
+                                    if (remote != null) {
+                                        val playing = remote.playing
+                                        onRemote { id ->
+                                            if (playing) RemoteConnect.pause(id)
+                                            else RemoteConnect.play(id)
+                                        }
+                                    } else {
+                                        onPlayerAction { it.togglePlay() }
+                                    }
+                                },
+                                onNext = {
+                                    if (remote != null) onRemote(RemoteConnect::next)
+                                    else onPlayerAction { it.seekToNextMediaItem() }
+                                },
+                                onPrevious = {
+                                    if (remote != null) onRemote(RemoteConnect::previous)
+                                    else onPlayerAction { it.seekToPrevious() }
+                                },
+                            )
+                        }
+
+                        val tabEntries = BottomTab.entries
+                        val here = tabEntries.indexOfFirst { it.route == activeTab }.coerceAtLeast(0)
+                        // Stable, or the component throws away the state it
+                        // keys on this and the indicator stops animating.
+                        val hereState = rememberUpdatedState(here)
+                        val selectedTabIndex = remember { { hereState.value } }
+                        val returnTab = tabEntries.firstOrNull { it.route == lastNonSearchTab } ?: BottomTab.HOME
+
+                        SquareBottomBar(
+                            searchMode = searching && searchOpen,
+                            tabsCount = tabEntries.size,
+                            selectedTabIndex = returnTab.ordinal,
+                            rowHeight = BarHeight,
+                            spacing = 14.dp,
+                            surfaceColor = GlassFilm,
+                            surfaceShape = barShape,
+                            surfaceModifier = barGlass,
+                            selectedTabIcon = {
+                                Icon(
+                                    returnTab.icon,
+                                    contentDescription = stringResource(returnTab.label),
+                                    tint = barInk,
+                                    modifier = Modifier.size(TabIcon),
+                                )
+                            },
+                            selectedTabTitle = { BarTabLabel(returnTab.label, color = barInk) },
+                            onSelectedTabClick = {
+                                focus.clearFocus()
+                                keyboard?.hide()
+                                viewModel.clearPageHistory()
+                                navController.switchTab(returnTab.route)
+                            },
+                            searchIcon = {
+                                Icon(
+                                    BottomTab.SEARCH.icon,
+                                    contentDescription = stringResource(BottomTab.SEARCH.label),
+                                    tint = barInk,
+                                    modifier = Modifier.size(TabIcon),
+                                )
+                            },
+                            searchTitle = { BarTabLabel(BottomTab.SEARCH.label, color = barInk) },
+                            tabs = {
+                                // The bar's own configuration, not the app's.
+                                //
+                                // The component reads the glass settings from
+                                // composition, and the setting that governs this
+                                // surface is the one for the navigation bar — so a
+                                // listener who turns the glass off there gets a flat
+                                // bar, exactly as they do for the mini player and the
+                                // player's own panes.
+                                CompositionLocalProvider(
+                                    dev.lelonio.square.ui.glass.LocalGlassEffectConfig provides barConfig,
                                 ) {
-                                    viewModel.clearPageHistory()
-                                    navController.switchTab(Routes.HOME)
+                                    LiquidBottomTabs(
+                                        selectedTabIndex = selectedTabIndex,
+                                        onTabSelected = { index ->
+                                            val chosen = tabEntries[index]
+                                            viewModel.clearPageHistory()
+                                            if (chosen == BottomTab.SEARCH) searchOpen = true
+                                            navController.switchTab(chosen.route)
+                                        },
+                                        backdrop = pageBackdrop,
+                                        tabsCount = tabEntries.size,
+                                        accentColor = tabAccent,
+                                        containerColor = GlassFilm,
+                                        // Darker than the bar, not lighter: the mark is
+                                        // cut into the glass rather than stuck on it.
+                                        // Still the listener's own slider — at zero the
+                                        // row goes unmarked.
+                                        indicatorColor = puckWash,
+                                        height = BarHeight,
+                                        // Under half the height, or the refraction from
+                                        // the two long edges meets in the middle and
+                                        // draws a seam across the capsule.
+                                        lensDepth = 20.dp,
+                                        indicatorVisible = tabEntries.any { it.route == activeTab },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        drawContainer = false,
+                                    ) {
+                                        tabEntries.forEach { tab ->
+                                            BarTab(
+                                                tab.label,
+                                                tab.icon,
+                                                activeTab == tab.route,
+                                                tabAccent,
+                                                barInk,
+                                            ) {
+                                                viewModel.clearPageHistory()
+                                                if (tab == BottomTab.SEARCH) searchOpen = true
+                                                navController.switchTab(tab.route)
+                                            }
+                                        }
+                                    }
                                 }
-                                BarTab(
-                                    R.string.tab_new,
-                                    PhosphorIcons.Fill.SquaresFour,
-                                    activeTab == Routes.NEW,
-                                    tabAccent,
-                                    barInk,
-                                ) {
-                                    viewModel.clearPageHistory()
-                                    navController.switchTab(Routes.NEW)
-                                }
-                                BarTab(
-                                    R.string.tab_radio,
-                                    PhosphorIcons.Fill.Broadcast,
-                                    activeTab == Routes.RADIO,
-                                    tabAccent,
-                                    barInk,
-                                ) {
-                                    viewModel.clearPageHistory()
-                                    navController.switchTab(Routes.RADIO)
-                                }
-                                BarTab(
-                                    R.string.library,
-                                    PhosphorIcons.Fill.MusicNotes,
-                                    activeTab == Routes.LIBRARY,
-                                    tabAccent,
-                                    barInk,
-                                ) {
-                                    viewModel.clearPageHistory()
-                                    navController.switchTab(Routes.LIBRARY)
-                                }
-                                BarTab(
-                                    R.string.search,
-                                    // Heavy rather than solid: a filled
-                                    // magnifier reads as a blob at this size,
-                                    // and it is the one glyph here whose shape
-                                    // is the whole of its meaning.
-                                    PhosphorIcons.Bold.MagnifyingGlass,
-                                    activeTab == Routes.SEARCH,
-                                    tabAccent,
-                                    barInk,
-                                    // The circle and labelled tab share bounds,
-                                    // retaining their surfaces during the fold.
-                                    // The incoming tab inherits the capsule clip.
-                                    modifier = if (dev.lelonio.square.ui.glass.LocalLiquidBottomTabsReplica.current) {
-                                        Modifier
-                                    } else sharedSearchTab(tabsVisibility),
-                                ) {
-                                    viewModel.clearPageHistory()
-                                    searchOpen = true
-                                    navController.switchTab(Routes.SEARCH)
-                                }
-                            }
-                            }
-                        },
-                        // What the tabs are built out of, so the builder runs
-                        // again when it changes.
-                        //
-                        // The library remembers the scope and runs the content
-                        // lambda once — so the icons registered in it captured
-                        // the colours of the first composition and kept them for
-                        // ever. That is why the folded bar's circle stayed the
-                        // accent of whatever was playing at startup while the
-                        // open bar followed the song, and why the search icon
-                        // drifted from the rest.
-                        contentKey = listOf(activeTab, searching, searchOpen, tabAccent, barInk),
-                        expandedTabsHeight = BarHeight,
-                        // Search is one of the places now, so the circle beside
-                        // the pill would be the same control twice. It stays for
-                        // the folded bar, where there is no pill to hold it.
-                        standaloneInExpanded = false,
-                        // Tapping the search tab grows it into the field, and
-                        // the tabs fold away behind it. Tapping it again puts
-                        // the field away and leaves the results; see searchOpen.
-                        searchMode = searching && searchOpen,
-                        searchBarContent = if (searching && searchOpen) {
-                            { fieldModifier ->
+                            },
+                            searchBarContent = { fieldModifier ->
                                 BarSearchField(
                                     query = search.query,
                                     onQuery = viewModel::onSearchQuery,
                                     modifier = fieldModifier,
                                     ink = barInk,
                                 )
-                            }
-                        } else {
-                            null
-                        },
-                        tabsFillWidth = true,
-                        inlineAccessory = accessory,
-                        expandedAccessory = accessory,
-                    ) {
-                        tab(
-                            key = Routes.HOME,
-                            title = {
-                                Text(
-                                    stringResource(R.string.home),
-                                    fontSize = 9.sp,
-                                    lineHeight = 11.sp,
-                                    style = LocalTextStyle.current.copy(
-                                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(
-                                            includeFontPadding = false,
-                                        ),
-                                        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
-                                            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
-                                            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
-                                        ),
-                                    ),
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (activeTab == Routes.HOME) tabAccent else barInk,
-                                )
-                            },
-                            icon = {
-                                Icon(
-                                    PhosphorIcons.Fill.House,
-                                    contentDescription = stringResource(R.string.home),
-                                    tint = if (activeTab == Routes.HOME) tabAccent else barInk,
-                                    modifier = Modifier.size(TabIcon),
-                                )
-                            },
-                            onClick = {
-                                viewModel.clearPageHistory()
-                                navController.switchTab(Routes.HOME)
                             },
                         )
-                        tab(
-                            key = Routes.NEW,
-                            title = {
-                                Text(
-                                    stringResource(R.string.tab_new),
-                                    fontSize = 9.sp,
-                                    lineHeight = 11.sp,
-                                    style = LocalTextStyle.current.copy(
-                                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(
-                                            includeFontPadding = false,
-                                        ),
-                                        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
-                                            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
-                                            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
-                                        ),
-                                    ),
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (activeTab == Routes.NEW) tabAccent else barInk,
-                                )
-                            },
-                            icon = {
-                                Icon(
-                                    PhosphorIcons.Fill.SquaresFour,
-                                    contentDescription = stringResource(R.string.tab_new),
-                                    tint = if (activeTab == Routes.NEW) tabAccent else barInk,
-                                    modifier = Modifier.size(TabIcon),
-                                )
-                            },
-                            onClick = {
-                                viewModel.clearPageHistory()
-                                navController.switchTab(Routes.NEW)
-                            },
-                        )
-                        tab(
-                            key = Routes.RADIO,
-                            title = {
-                                Text(
-                                    stringResource(R.string.tab_radio),
-                                    fontSize = 9.sp,
-                                    lineHeight = 11.sp,
-                                    style = LocalTextStyle.current.copy(
-                                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(
-                                            includeFontPadding = false,
-                                        ),
-                                        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
-                                            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
-                                            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
-                                        ),
-                                    ),
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (activeTab == Routes.RADIO) tabAccent else barInk,
-                                )
-                            },
-                            icon = {
-                                Icon(
-                                    PhosphorIcons.Fill.Broadcast,
-                                    contentDescription = stringResource(R.string.tab_radio),
-                                    tint = if (activeTab == Routes.RADIO) tabAccent else barInk,
-                                    modifier = Modifier.size(TabIcon),
-                                )
-                            },
-                            onClick = {
-                                viewModel.clearPageHistory()
-                                navController.switchTab(Routes.RADIO)
-                            },
-                        )
-                        tab(
-                            key = Routes.LIBRARY,
-                            title = {
-                                Text(
-                                    stringResource(R.string.library),
-                                    fontSize = 9.sp,
-                                    lineHeight = 11.sp,
-                                    style = LocalTextStyle.current.copy(
-                                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(
-                                            includeFontPadding = false,
-                                        ),
-                                        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
-                                            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
-                                            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
-                                        ),
-                                    ),
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (activeTab == Routes.LIBRARY) tabAccent else barInk,
-                                )
-                            },
-                            icon = {
-                                Icon(
-                                    PhosphorIcons.Fill.MusicNotes,
-                                    contentDescription = stringResource(R.string.library),
-                                    tint = if (activeTab == Routes.LIBRARY) tabAccent else barInk,
-                                    modifier = Modifier.size(TabIcon),
-                                )
-                            },
-                            onClick = {
-                                viewModel.clearPageHistory()
-                                navController.switchTab(Routes.LIBRARY)
-                            },
-                        )
-                        // Search is one of the places, so it is registered like
-                        // one: this is the tab the folded bar shows when it is
-                        // where you are, and the key the search field grows out
-                        // of.
-                        tab(
-                            key = Routes.SEARCH,
-                            title = {
-                                Text(
-                                    stringResource(R.string.search),
-                                    fontSize = 9.sp,
-                                    lineHeight = 11.sp,
-                                    style = LocalTextStyle.current.copy(
-                                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(
-                                            includeFontPadding = false,
-                                        ),
-                                        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
-                                            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
-                                            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
-                                        ),
-                                    ),
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (activeTab == Routes.SEARCH) tabAccent else barInk,
-                                )
-                            },
-                            icon = {
-                                Icon(
-                                    // Heavy rather than solid: a filled magnifier
-                                    // reads as a blob at this size, and it is the
-                                    // one glyph here whose shape is the whole of
-                                    // its meaning.
-                                    PhosphorIcons.Bold.MagnifyingGlass,
-                                    contentDescription = stringResource(R.string.search),
-                                    tint = if (activeTab == Routes.SEARCH) tabAccent else barInk,
-                                    modifier = Modifier.size(TabIcon),
-                                )
-                            },
-                            onClick = {
-                                // Folded, the field has nowhere to be: the tap
-                                // opens the bar into it rather than closing it.
-                                if (searching && searchOpen && !tabBarScroll.isInline) {
-                                    // Already typing: this is the way out of it.
-                                    // The field goes and the keyboard with it,
-                                    // the results stay where they are.
-                                    searchOpen = false
-                                    focus.clearFocus()
-                                    keyboard?.hide()
-                                } else {
-                                    viewModel.clearPageHistory()
-                                    searchOpen = true
-                                    tabBarScroll.expand()
-                                    navController.switchTab(Routes.SEARCH)
-                                }
-                            },
-                        )
-                        // And still a circle beside the folded bar, so a reader
-                        // halfway down a list can search without opening it
-                        // first. Gone while search is where you are: the folded
-                        // tab is already this control.
-                        if (!searching) {
-                            standaloneTab(
-                                key = SEARCH_CIRCLE,
-                                icon = {
-                                    Icon(
-                                        PhosphorIcons.Bold.MagnifyingGlass,
-                                        contentDescription = stringResource(R.string.search),
-                                        tint = barInk,
-                                        modifier = Modifier.size(TabIcon),
-                                    )
-                                },
-                                onClick = {
-                                    viewModel.clearPageHistory()
-                                    searchOpen = true
-                                    tabBarScroll.expand()
-                                    navController.switchTab(Routes.SEARCH)
-                                },
-                            )
-                        }
                     }
                     }
                     }
@@ -3583,159 +3147,6 @@ private fun AppBackdrop() {
     // the play button, the lit tab, the row that is playing — which is where a
     // colour says something.
     Box(Modifier.fillMaxSize().background(pageGround()))
-}
-
-@Composable
-private fun BottomBar(
-    route: String?,
-    bottomInset: Dp,
-    backdrop: Backdrop,
-    onSelect: (String) -> Unit,
-) {
-    // Search sits outside the capsule as its own round button, the way the
-    // reference has it: it is a different kind of destination — you go there to
-    // do something and come back — and giving it the same weight as the places
-    // made all of them read as places.
-    val routes = remember {
-        listOf(Routes.HOME, Routes.NEW, Routes.RADIO, Routes.LIBRARY)
-    }
-
-    // The last tab that was actually on screen, held across screens that are not
-    // tabs at all — a playlist, the search page.
-    //
-    // Falling back to Home instead, which is what this did, navigated the user
-    // away: the bar reports every change of its selected index through
-    // `onTabSelected`, so opening a playlist from Library moved the index 1 -> 0
-    // and the bar promptly "selected" Home. That was the playlist opening and
-    // then bouncing back.
-    var lastTab by remember { mutableStateOf(0) }
-    val routeIndex = routes.indexOf(route)
-    if (routeIndex >= 0 && routeIndex != lastTab) lastTab = routeIndex
-    val selected = if (routeIndex >= 0) routeIndex else lastTab
-
-    // A *stable* lambda, deliberately. LiquidBottomTabs keys its internal state
-    // on this reference, so a fresh closure on every recomposition threw that
-    // state away and the indicator arrived at the new tab without ever
-    // animating — which is exactly the bug where tapping snapped and only
-    // dragging moved.
-    val selectedState = rememberUpdatedState(selected)
-    val selectedTabIndex = remember { { selectedState.value } }
-
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = bottomInset + 8.dp, top = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.weight(1f)) {
-            LiquidBottomTabs(
-            selectedTabIndex = selectedTabIndex,
-            onTabSelected = { onSelect(routes[it]) },
-            backdrop = backdrop,
-            tabsCount = routes.size,
-            // Both upstream defaults are wrong here: the accent is a system blue
-            // that belongs to no part of this palette, and the container is a
-            // 40% fill that made the bar a solid slab beside the other glass.
-            accentColor = Ink,
-            containerColor = GlassFilm,
-            indicatorVisible = routeIndex >= 0,
-        ) {
-            BottomItem(
-                stringResource(R.string.home),
-                PhosphorIcons.Fill.House,
-                PhosphorIcons.Bold.House,
-                // Nothing is lit while the page on screen is not one of these
-                // two: search is a destination of its own, and leaving Home
-                // filled behind it said the app was somewhere it was not.
-                routeIndex >= 0 && selected == 0,
-            ) {
-                onSelect(Routes.HOME)
-            }
-            BottomItem(
-                stringResource(R.string.tab_new),
-                PhosphorIcons.Fill.SquaresFour,
-                PhosphorIcons.Bold.SquaresFour,
-                routeIndex >= 0 && selected == 1,
-            ) { onSelect(Routes.NEW) }
-            BottomItem(
-                stringResource(R.string.tab_radio),
-                PhosphorIcons.Fill.Broadcast,
-                PhosphorIcons.Bold.Broadcast,
-                routeIndex >= 0 && selected == 2,
-            ) { onSelect(Routes.RADIO) }
-            BottomItem(
-                stringResource(R.string.library),
-                PhosphorIcons.Fill.MusicNotes,
-                PhosphorIcons.Bold.MusicNotes,
-                routeIndex >= 0 && selected == 3,
-            ) { onSelect(Routes.LIBRARY) }
-            }
-        }
-
-        Spacer(Modifier.width(10.dp))
-
-        val searching = route == Routes.SEARCH
-        LiquidButton(
-            onClick = { onSelect(Routes.SEARCH) },
-            backdrop = backdrop,
-            tint = if (searching) MaterialTheme.colorScheme.primary else Color.Unspecified,
-            modifier = Modifier.size(64.dp),
-            contentHeight = 64.dp,
-            contentPadding = 0.dp,
-            // The same film the capsule beside it uses, or the round button
-            // reads as clearer glass than the bar it sits next to.
-        ) {
-            Icon(
-                imageVector = if (searching) PhosphorIcons.Fill.MagnifyingGlass else PhosphorIcons.Bold.MagnifyingGlass,
-                contentDescription = stringResource(R.string.search),
-                tint = Ink,
-                modifier = Modifier.size(24.dp),
-            )
-        }
-    }
-}
-
-/**
- * Selected tabs switch to the filled icon as well as to ink.
- *
- * Weight carries the selection, not just colour: the difference between a
- * filled and an outlined glyph survives at a glance and for anyone who cannot
- * separate the two tints.
- */
-@Composable
-private fun RowScope.BottomItem(
-    label: String,
-    filled: ImageVector,
-    outlined: ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    // Fixed ink rather than the artwork accent. Tinting the label after the
-    // playing track put an arbitrary colour on the one control that has to stay
-    // readable, and some of those colours have almost no contrast against the
-    // glass.
-    val tint = if (selected) Ink else Ink.copy(alpha = 0.62f)
-    // `LiquidBottomTab` rather than a Column of our own, and this is not
-    // cosmetic: it takes an equal share of the row, and the sliding indicator is
-    // positioned as `index * (barWidth / tabsCount)`. A tab sized by its own
-    // padding leaves the two disagreeing — labels packed to the left with the
-    // indicator sitting under empty space.
-    LiquidBottomTab(onClick = onClick) {
-        Icon(
-            imageVector = if (selected) filled else outlined,
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(23.dp),
-        )
-        Text(
-            label,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = tint,
-            modifier = Modifier.padding(top = 3.dp),
-        )
-    }
 }
 
 /** What the player names the DJ's queue after. */

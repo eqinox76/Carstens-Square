@@ -94,7 +94,6 @@ import com.adamglin.phosphoricons.regular.Image
 import com.adamglin.phosphoricons.regular.Gear
 import com.adamglin.phosphoricons.regular.BatteryCharging
 import com.adamglin.phosphoricons.regular.Broom
-import com.adamglin.phosphoricons.regular.ArrowsInLineHorizontal
 import com.adamglin.phosphoricons.regular.Pause
 import com.adamglin.phosphoricons.regular.Playlist
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -600,24 +599,6 @@ fun SettingsScreen(
                     }
                     PlainToggle(checked = pureBlack, onChange = store::setPureBlack)
                 }
-            }
-        }
-
-        // What the bar does, which is behaviour rather than material: the glass
-        // page says what it is made of, this says how it acts.
-        if (shown == SettingsPage.App && "appearance" in openGroups) groupItem("bar", Group.APPEARANCE) {
-            val glass = remember(context) {
-                (context.applicationContext as dev.lelonio.square.SquareApplication).glass
-            }
-            val folds by glass.barFolds.collectAsStateWithLifecycle()
-            Section(stringResource(R.string.page_app_bar)) {
-                DownloadSwitch(
-                    label = stringResource(R.string.bar_folds),
-                    checked = folds,
-                    backdrop = backdrop,
-                    icon = PhosphorIcons.Regular.ArrowsInLineHorizontal,
-                    onChange = glass::setBarFolds,
-                )
             }
         }
 

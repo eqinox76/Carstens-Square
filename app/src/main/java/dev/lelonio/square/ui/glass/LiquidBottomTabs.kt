@@ -75,9 +75,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sign
 
-// The tinted copy is a drawing source, not another shared-transition endpoint.
-internal val LocalLiquidBottomTabsReplica = staticCompositionLocalOf { false }
-// The geometric shell is a sibling, captured before the selector is drawn.
+// The shell is a sibling, captured before the selector is drawn.
 internal val LocalLiquidBottomTabsSurfaceBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
 @Composable
@@ -302,7 +300,6 @@ fun LiquidBottomTabs(
         )
 
         CompositionLocalProvider(
-            LocalLiquidBottomTabsReplica provides true,
             LocalLiquidBottomTabScale provides {
                 lerp(1f, 1.2f, dampedDragAnimation.pressProgress)
             }

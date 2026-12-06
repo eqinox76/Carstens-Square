@@ -65,7 +65,6 @@ import com.adamglin.phosphoricons.regular.Sun
 import com.adamglin.phosphoricons.regular.Stack
 import com.adamglin.phosphoricons.regular.Rows
 import com.adamglin.phosphoricons.regular.DeviceMobile
-import com.adamglin.phosphoricons.regular.ArrowsInLineHorizontal
 import com.adamglin.phosphoricons.regular.Palette
 import com.adamglin.phosphoricons.Fill
 import com.adamglin.phosphoricons.Regular
@@ -335,10 +334,10 @@ fun GlassPage(backdrop: Backdrop, contentPadding: PaddingValues, header: @Compos
  *
  * The real one is at the bottom of the screen and the settings page is over it:
  * moving a slider changed a bar nobody could see, and the only way to judge the
- * change was to leave the page that made it. This is the same three shapes made
- * of the same material — the capsule, the selected tab's wash, the circle beside
- * it and the playing pill above — with nothing behind them but the artwork this
- * page is already sitting on, and no behaviour at all.
+ * change was to leave the page that made it. This is the same two shapes made
+ * of the same material — the capsule, the selected tab's wash, and the playing
+ * pill above — with nothing behind them but the artwork this page is already
+ * sitting on, and no behaviour at all.
  */
 @Composable
 private fun GlassPreview(config: GlassEffectConfig, backdrop: Backdrop) {
@@ -449,8 +448,7 @@ private fun GlassPreview(config: GlassEffectConfig, backdrop: Backdrop) {
         }
 
         // The bar as it is: five places across one capsule, the first lit,
-        // search among them rather than in a circle of its own — the circle
-        // only exists once the bar has folded, which this preview does not do.
+        // with search among them.
         Row(
             Modifier
                 .padding(top = 10.dp)

@@ -342,7 +342,6 @@
     <string name="keep_playing_on_close_note">Swiping Square out of the recents leaves the music playing. The notification still stops it.</string>
     <string name="pause_for_other_apps">Pause when another app plays</string>
     <string name="pause_for_other_apps_note">If another app takes over the sound, Square pauses. Turn this off if the music keeps pausing on its own: it will play on, over videos and voice messages too.</string>
-    <string name="page_app_bar">Bottom bar</string>
     <string name="page_app_system">System</string>
     <string name="page_app_storage">Storage</string>
     <string name="app_system_settings">App settings on Android</string>
@@ -394,8 +393,6 @@
     <string name="glass_where_player">Glass in the player</string>
     <string name="glass_reset">Back to the profile</string>
 
-    <string name="bar_folds">Bar folds away</string>
-    <string name="bar_folds_note">The bottom bar shrinks to a pill as you scroll. The app\'s most expensive animation: off is smoother on older phones.</string>
     <string name="delete_playlist_title">Delete this playlist?</string>
     <string name="delete_playlist_message">%1$s will be gone from every device on this account, and there is no way back.</string>
     <string name="glass_indicator">Active tab</string>

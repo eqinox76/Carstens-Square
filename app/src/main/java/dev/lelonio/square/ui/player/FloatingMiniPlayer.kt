@@ -24,12 +24,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,7 +45,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -52,20 +55,19 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.adamglin.PhosphorIcons
-import com.adamglin.phosphoricons.Regular
-import com.adamglin.phosphoricons.regular.Sparkle
 import com.adamglin.phosphoricons.Fill
+import com.adamglin.phosphoricons.Regular
 import com.adamglin.phosphoricons.fill.Devices
 import com.adamglin.phosphoricons.fill.Pause
 import com.adamglin.phosphoricons.fill.Play
 import com.adamglin.phosphoricons.fill.SkipForward
+import com.adamglin.phosphoricons.regular.Sparkle
 import dev.lelonio.square.R
-import dev.lelonio.square.ui.glass.InteractiveHighlight
 import dev.lelonio.square.ui.components.Artwork
+import dev.lelonio.square.ui.glass.InteractiveHighlight
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -75,17 +77,14 @@ private val ArtSize = 40.dp
 private val ControlSize = 40.dp
 
 /**
- * What is playing, as the bar's accessory.
- *
- * The pill above the tabs when the bar is open and one of the three things on
- * the row when it has folded — the bar decides which, this only draws it.
+ * What is playing, always drawn as the full expanded pill above the bottom navigation bar.
  */
 @Composable
 fun FloatingMiniPlayer(
     state: PlaybackState,
     positionMs: State<Long>,
     modifier: Modifier = Modifier,
-    contentColor: androidx.compose.ui.graphics.Color = MiniPlayerInk,
+    contentColor: Color = MiniPlayerInk,
     /**
      * Where the music is coming out, when it is not this phone.
      *
@@ -96,18 +95,11 @@ fun FloatingMiniPlayer(
     remoteLabel: String? = null,
     /** Spotify's DJ is talking: its lights in place of the cover; see DjVoice. */
     djSpeaking: Boolean = false,
-    /** Folded: the strip has room for the song and one button, nothing else. */
-    inline: Boolean = false,
-    collapseProgress: Float? = null,
     onClick: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
-    onSeek: (Long) -> Unit,
 ) {
-    val fold = (collapseProgress ?: if (inline) 1f else 0f).coerceIn(0f, 1f)
-    val artSize = androidx.compose.ui.unit.lerp(ArtSize, 36.dp, fold)
-    val controlSize = androidx.compose.ui.unit.lerp(ControlSize, 36.dp, fold)
     val scope = rememberCoroutineScope()
     val layoutDirection = LocalLayoutDirection.current
 
@@ -188,26 +180,25 @@ fun FloatingMiniPlayer(
                     indication = null,
                     onClick = onClick,
                 )
-                .padding(
-                    horizontal = androidx.compose.ui.unit.lerp(12.dp, 10.dp, fold),
-                    vertical = androidx.compose.ui.unit.lerp(8.dp, 6.dp, fold),
-                ),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             if (djSpeaking) {
                 DjVoice(
                     Modifier
-                        .size(artSize)
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(9.dp)),
+                        .size(ArtSize)
+                        .clip(RoundedCornerShape(9.dp)),
                 )
-            } else Artwork(
-                url = state.artworkUrl,
-                title = state.title,
-                modifier = Modifier.size(artSize),
-                corner = 9.dp,
-                decodeSize = ArtSize,
-            )
+            } else {
+                Artwork(
+                    url = state.artworkUrl,
+                    title = state.title,
+                    modifier = Modifier.size(ArtSize),
+                    corner = 9.dp,
+                    decodeSize = ArtSize,
+                )
+            }
 
-            Spacer(Modifier.width(androidx.compose.ui.unit.lerp(10.dp, 8.dp, fold)))
+            Spacer(Modifier.width(10.dp))
 
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -219,11 +210,7 @@ fun FloatingMiniPlayer(
                     )
                     Text(
                         text = state.title,
-                        style = androidx.compose.ui.text.lerp(
-                            MaterialTheme.typography.bodyMedium,
-                            MaterialTheme.typography.bodySmall,
-                            fold,
-                        ),
+                        style = MaterialTheme.typography.bodyMedium,
                         color = contentColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -243,18 +230,12 @@ fun FloatingMiniPlayer(
                             PhosphorIcons.Fill.Devices,
                             contentDescription = null,
                             tint = MiniPlayerAccent,
-                            modifier = Modifier
-                                .size(androidx.compose.ui.unit.lerp(12.dp, 10.dp, fold))
-                                .padding(end = 0.dp),
+                            modifier = Modifier.size(12.dp),
                         )
                     }
                     Text(
                         text = remoteLabel ?: state.artist,
-                        style = androidx.compose.ui.text.lerp(
-                            MaterialTheme.typography.bodySmall,
-                            MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
-                            fold,
-                        ),
+                        style = MaterialTheme.typography.bodySmall,
                         color = if (remoteLabel != null) {
                             MiniPlayerAccent
                         } else {
@@ -269,22 +250,21 @@ fun FloatingMiniPlayer(
 
             // Skip first and play second, which is the order asked for: the
             // button that starts the music is the one nearest the thumb.
-            if (fold < 1f) {
-                IconButton(onClick = onNext, enabled = fold < 0.5f,
-                    modifier = Modifier.width(ControlSize * (1f - fold)).height(controlSize)
-                        .graphicsLayer { alpha = 1f - fold }.clipToBounds()) {
-                    Icon(
-                        PhosphorIcons.Fill.SkipForward,
-                        contentDescription = stringResource(R.string.next),
-                        tint = contentColor,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
+            IconButton(
+                onClick = onNext,
+                modifier = Modifier.size(ControlSize),
+            ) {
+                Icon(
+                    PhosphorIcons.Fill.SkipForward,
+                    contentDescription = stringResource(R.string.next),
+                    tint = contentColor,
+                    modifier = Modifier.size(22.dp),
+                )
             }
 
             IconButton(
                 onClick = onTogglePlay,
-                modifier = Modifier.size(controlSize),
+                modifier = Modifier.size(ControlSize),
             ) {
                 // The same ring the full player draws, for the same reason: a
                 // track being fetched can take long enough that a tap on play
@@ -295,7 +275,7 @@ fun FloatingMiniPlayer(
                         CircularProgressIndicator(
                             color = contentColor.copy(alpha = 0.5f),
                             strokeWidth = 1.5.dp,
-                            modifier = Modifier.size(androidx.compose.ui.unit.lerp(34.dp, 30.dp, fold)),
+                            modifier = Modifier.size(34.dp),
                         )
                     }
                     Icon(
@@ -304,7 +284,7 @@ fun FloatingMiniPlayer(
                             if (state.wantsPlay) R.string.pause else R.string.play,
                         ),
                         tint = contentColor,
-                        modifier = Modifier.size(androidx.compose.ui.unit.lerp(24.dp, 20.dp, fold)),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
             }
