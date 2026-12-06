@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fmt, fs,
     fs::File,
     future::Future,
@@ -153,6 +153,12 @@ const MAX_LOAD_ATTEMPTS: u8 = 3;
 const LOAD_RETRY_BACKOFF: Duration = Duration::from_millis(900);
 
 const PRELOAD_NEXT_TRACK_BEFORE_END_DURATION_MS: u32 = 30000;
+
+/// LOCAL PATCH: cap and pacing for staged multi-track preloading.
+const MAX_PRELOADED_TRACKS: usize = 5;
+const PRELOAD_PACE: Duration = Duration::from_secs(5);
+const PRELOAD_BUFFER_NUDGE: Duration = Duration::from_millis(500);
+const PRELOAD_BUFFER_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// LOCAL PATCH: how far from the end of a track its stream can run out and
 /// still count as the track having ended.
@@ -368,7 +374,13 @@ struct PlayerInternal {
     load_handles: Arc<Mutex<HashMap<thread::ThreadId, thread::JoinHandle<()>>>>,
 
     state: PlayerState,
-    preload: PlayerPreload,
+    /// LOCAL PATCH: pool of preloaded upcoming tracks (up to MAX_PRELOADED_TRACKS).
+    preloaded: Vec<PreloadedTrack>,
+    preload_loading: Option<PreloadLoading>,
+    preload_pending: VecDeque<(SpotifyUri, bool)>,
+    preload_full_buffer: bool,
+    preload_next_at: Option<Instant>,
+    preload_buffer_nudge_at: Option<Instant>,
     sink: Box<dyn Sink>,
     sink_status: SinkStatus,
     sink_event_callback: Option<SinkEventCallback>,
@@ -530,6 +542,11 @@ enum PlayerCommand {
     },
     Preload {
         track_id: SpotifyUri,
+    },
+    /// LOCAL PATCH: staged preload target window and full-buffer flag (unmetered Wi-Fi).
+    PreloadTargets {
+        tracks: Vec<SpotifyUri>,
+        full_buffer: bool,
     },
     Play,
     Pause,
@@ -923,7 +940,12 @@ impl Player {
                 load_handles: Arc::new(Mutex::new(HashMap::new())),
 
                 state: PlayerState::Stopped,
-                preload: PlayerPreload::None,
+                preloaded: Vec::new(),
+                preload_loading: None,
+                preload_pending: VecDeque::new(),
+                preload_full_buffer: false,
+                preload_next_at: None,
+                preload_buffer_nudge_at: None,
                 sink: sink_builder(),
                 sink_status: SinkStatus::Closed,
                 sink_event_callback: None,
@@ -998,6 +1020,15 @@ impl Player {
 
     pub fn preload(&self, track_id: SpotifyUri) {
         self.command(PlayerCommand::Preload { track_id });
+    }
+
+    /// LOCAL PATCH: sets the ordered upcoming tracks to keep preloaded and
+    /// whether to continue buffering them to the end in the background.
+    pub fn preload_targets(&self, tracks: Vec<SpotifyUri>, full_buffer: bool) {
+        self.command(PlayerCommand::PreloadTargets {
+            tracks,
+            full_buffer,
+        });
     }
 
     pub fn play(&self) {
@@ -1152,16 +1183,35 @@ struct PlayerLoadedTrackData {
     is_explicit: bool,
 }
 
-enum PlayerPreload {
-    None,
-    Loading {
-        track_id: SpotifyUri,
-        loader: Pin<Box<dyn FusedFuture<Output = Result<PlayerLoadedTrackData, ()>> + Send>>,
-    },
-    Ready {
-        track_id: SpotifyUri,
-        loaded_track: Box<PlayerLoadedTrackData>,
-    },
+/// LOCAL PATCH: an opened upcoming track kept ready in memory, plus an optional
+/// deadline for background full-file buffering on Wi-Fi.
+struct PreloadedTrack {
+    track_id: SpotifyUri,
+    loaded_track: Box<PlayerLoadedTrackData>,
+    buffer_until: Option<Instant>,
+}
+
+/// LOCAL PATCH: the single background preload loader currently in flight.
+struct PreloadLoading {
+    track_id: SpotifyUri,
+    loader: Pin<Box<dyn FusedFuture<Output = Result<PlayerLoadedTrackData, ()>> + Send>>,
+    local: bool,
+}
+
+/// Explicitly closes an evicted or discarded preloaded track's CDN stream
+/// loader before dropping it. Never used when handing a track to playback.
+fn discard_preloaded(entry: PreloadedTrack) {
+    entry.loaded_track.stream_loader_controller.close();
+}
+
+fn needs_full_buffer(entry: &PreloadedTrack, now: Instant) -> bool {
+    if entry.loaded_track.stream_loader_controller.range_to_end_available() {
+        return false;
+    }
+    if entry.buffer_until.is_some_and(|until| now >= until) {
+        return false;
+    }
+    true
 }
 
 type Decoder = Box<dyn AudioDecoder + Send>;
@@ -2344,41 +2394,65 @@ impl Future for PlayerInternal {
             }
 
             // handle pending preload requests.
-            if let PlayerPreload::Loading {
-                ref mut loader,
-                ref track_id,
-            } = self.preload
-            {
-                let track_id = track_id.clone();
-                match loader.as_mut().poll(cx) {
-                    Poll::Ready(Ok(loaded_track)) => {
-                        self.send_event(PlayerEvent::Preloading {
-                            track_id: track_id.clone(),
-                        });
-                        self.preload = PlayerPreload::Ready {
-                            track_id,
-                            loaded_track: Box::new(loaded_track),
-                        };
+            let preload_result = match self.preload_loading.as_mut() {
+                Some(loading) => match loading.loader.as_mut().poll(cx) {
+                    Poll::Ready(result) => Some(result),
+                    Poll::Pending => None,
+                },
+                None => None,
+            };
+            if let Some(result) = preload_result {
+                if let Some(loading) = self.preload_loading.take() {
+                    all_futures_completed_or_not_ready = false;
+                    match result {
+                        Ok(loaded_track) => {
+                            self.send_event(PlayerEvent::Preloading {
+                                track_id: loading.track_id.clone(),
+                            });
+                            self.remove_preloaded(&loading.track_id);
+                            while self.preloaded.len() >= MAX_PRELOADED_TRACKS {
+                                if let Some(evicted) = self.preloaded.pop() {
+                                    discard_preloaded(evicted);
+                                }
+                            }
+                            self.preloaded.push(PreloadedTrack {
+                                track_id: loading.track_id,
+                                loaded_track: Box::new(loaded_track),
+                                buffer_until: None,
+                            });
+                            if self.preload_full_buffer {
+                                self.preload_buffer_nudge_at = None;
+                            }
+                        }
+                        Err(_) => {
+                            // LOCAL PATCH: a preload that failed is not a track
+                            // that cannot be played.
+                            //
+                            // Upstream tells Spirc the track is unavailable, and
+                            // Spirc answers by taking it out of the queue. But this
+                            // is the *next* track being fetched early, while the
+                            // current one is still playing and the connection is
+                            // busy carrying it: on a weak link the head start is
+                            // the first thing to fail, and songs were disappearing
+                            // from the queue before anyone had tried to play them.
+                            // Forgetting the head start is enough. The track is
+                            // loaded normally when it is reached, with the retries
+                            // that path has.
+                            warn!(
+                                "could not preload {:?}, leaving it for its turn",
+                                loading.track_id
+                            );
+                        }
                     }
-                    Poll::Ready(Err(_)) => {
-                        // LOCAL PATCH: a preload that failed is not a track
-                        // that cannot be played.
-                        //
-                        // Upstream tells Spirc the track is unavailable, and
-                        // Spirc answers by taking it out of the queue. But this
-                        // is the *next* track being fetched early, while the
-                        // current one is still playing and the connection is
-                        // busy carrying it: on a weak link the head start is
-                        // the first thing to fail, and songs were disappearing
-                        // from the queue before anyone had tried to play them.
-                        // Forgetting the head start is enough. The track is
-                        // loaded normally when it is reached, with the retries
-                        // that path has.
-                        warn!("could not preload {track_id:?}, leaving it for its turn");
-                        self.preload = PlayerPreload::None;
+                    if !loading.local {
+                        self.preload_next_at = Some(Instant::now() + PRELOAD_PACE);
                     }
-                    Poll::Pending => (),
                 }
+            }
+
+            self.pump_preload_buffer();
+            if self.maybe_start_next_preload() {
+                all_futures_completed_or_not_ready = false;
             }
 
             // LOCAL PATCH: the outgoing track keeps sounding while the one it
@@ -3042,6 +3116,7 @@ impl PlayerInternal {
         self.fade_out = None;
         // LOCAL PATCH: nor said.
         self.narration = None;
+        self.clear_preloads();
         match self.state {
             PlayerState::Playing {
                 ref track_id,
@@ -3569,7 +3644,7 @@ impl PlayerInternal {
                     // This may be blocking.
                     loaded_track.stream_position_ms = loaded_track.decoder.seek(position_ms)?;
                 }
-                self.preload = PlayerPreload::None;
+                self.drop_preloaded_track(&track_id);
                 self.start_playback(track_id, play_request_id, loaded_track, play);
                 if let PlayerState::Invalid = self.state {
                     return Err(Error::internal(format!(
@@ -3640,7 +3715,7 @@ impl PlayerInternal {
                         is_explicit,
                     };
 
-                    self.preload = PlayerPreload::None;
+                    self.drop_preloaded_track(&track_id);
                     self.start_playback(track_id, play_request_id, loaded_track, play);
 
                     if let PlayerState::Invalid = self.state {
@@ -3660,32 +3735,22 @@ impl PlayerInternal {
             }
         }
 
-        // Check if the requested track has been preloaded already. If so use the preloaded data.
-        if let PlayerPreload::Ready {
-            track_id: loaded_track_id,
-            ..
-        } = &self.preload
+        // Check if the requested track has been preloaded already. If so use the preloaded data,
+        // leaving the remaining entries in the pool ready for later tracks.
+        if let Some(idx) = self
+            .preloaded
+            .iter()
+            .position(|entry| entry.track_id == track_id)
         {
-            if track_id == *loaded_track_id {
-                let preload = std::mem::replace(&mut self.preload, PlayerPreload::None);
-                if let PlayerPreload::Ready {
-                    track_id,
-                    mut loaded_track,
-                } = preload
-                {
-                    if position_ms != loaded_track.stream_position_ms {
-                        // This may be blocking
-                        loaded_track.stream_position_ms = loaded_track.decoder.seek(position_ms)?;
-                    }
-                    self.start_playback(track_id, play_request_id, *loaded_track, play);
-                    return Ok(());
-                } else {
-                    return Err(Error::internal(format!(
-                        "PlayerInternal::handle_command_loading preloaded track: invalid state: {:?}",
-                        self.state
-                    )));
-                }
+            let entry = self.preloaded.remove(idx);
+            self.preload_pending.retain(|(uri, _)| *uri != track_id);
+            let mut loaded_track = *entry.loaded_track;
+            if position_ms != loaded_track.stream_position_ms {
+                // This may be blocking
+                loaded_track.stream_position_ms = loaded_track.decoder.seek(position_ms)?;
             }
+            self.start_playback(track_id, play_request_id, loaded_track, play);
+            return Ok(());
         }
 
         self.send_event(PlayerEvent::Loading {
@@ -3695,27 +3760,16 @@ impl PlayerInternal {
         });
 
         // Try to extract a pending loader from the preloading mechanism
-        let loader = if let PlayerPreload::Loading {
-            track_id: loaded_track_id,
-            ..
-        } = &self.preload
+        let loader = if self
+            .preload_loading
+            .as_ref()
+            .is_some_and(|loading| loading.track_id == track_id && position_ms == 0)
         {
-            if (track_id == *loaded_track_id) && (position_ms == 0) {
-                let mut preload = PlayerPreload::None;
-                std::mem::swap(&mut preload, &mut self.preload);
-                if let PlayerPreload::Loading { loader, .. } = preload {
-                    Some(loader)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
+            self.preload_loading.take().map(|loading| loading.loader)
         } else {
             None
         };
-
-        self.preload = PlayerPreload::None;
+        self.drop_preloaded_track(&track_id);
 
         // LOCAL PATCH: a fresh load is a fresh set of attempts, and a retry has
         // to know where this one was starting from.
@@ -3751,55 +3805,241 @@ impl PlayerInternal {
         Ok(())
     }
 
+    fn is_current_track(&self, track_id: &SpotifyUri) -> bool {
+        match &self.state {
+            PlayerState::Playing {
+                track_id: current, ..
+            }
+            | PlayerState::Paused {
+                track_id: current, ..
+            }
+            | PlayerState::EndOfTrack {
+                track_id: current, ..
+            }
+            | PlayerState::Loading {
+                track_id: current, ..
+            } => current == track_id,
+            PlayerState::Stopped | PlayerState::Invalid => false,
+        }
+    }
+
+    fn is_locally_available(&self, track_id: &SpotifyUri) -> bool {
+        match track_id {
+            SpotifyUri::Local { .. } => true,
+            SpotifyUri::Track { .. } | SpotifyUri::Episode { .. } => {
+                let Some(lookup) = self.config.download_lookup.as_ref() else {
+                    return false;
+                };
+                let Ok(id) = SpotifyId::try_from(track_id) else {
+                    return false;
+                };
+                lookup(&id).is_some()
+            }
+            _ => false,
+        }
+    }
+
+    fn remove_preloaded(&mut self, track_id: &SpotifyUri) {
+        let existing = mem::take(&mut self.preloaded);
+        for entry in existing {
+            if entry.track_id == *track_id {
+                discard_preloaded(entry);
+            } else {
+                self.preloaded.push(entry);
+            }
+        }
+    }
+
+    fn drop_preloaded_track(&mut self, track_id: &SpotifyUri) {
+        self.remove_preloaded(track_id);
+        if self
+            .preload_loading
+            .as_ref()
+            .is_some_and(|loading| loading.track_id == *track_id)
+        {
+            self.preload_loading = None;
+        }
+        self.preload_pending.retain(|(uri, _)| *uri != *track_id);
+    }
+
+    fn clear_preloads(&mut self) {
+        for entry in self.preloaded.drain(..) {
+            discard_preloaded(entry);
+        }
+        self.preload_loading = None;
+        self.preload_pending.clear();
+        self.preload_next_at = None;
+        self.preload_buffer_nudge_at = None;
+    }
+
+    fn pump_preload_buffer(&mut self) {
+        if !self.preload_full_buffer || !self.state.is_playing() {
+            return;
+        }
+        let now = Instant::now();
+        if self.preload_buffer_nudge_at.is_some_and(|at| now < at) {
+            return;
+        }
+        let Some(entry) = self
+            .preloaded
+            .iter_mut()
+            .find(|entry| needs_full_buffer(entry, now))
+        else {
+            self.preload_buffer_nudge_at = None;
+            return;
+        };
+        entry
+            .buffer_until
+            .get_or_insert(now + PRELOAD_BUFFER_TIMEOUT);
+        let params = AudioFetchParams::get();
+        let request_len = ((params.read_ahead_during_playback.as_secs_f32()
+            * entry.loaded_track.bytes_per_second as f32) as usize)
+            .max(params.minimum_download_size);
+        let _ = entry
+            .loaded_track
+            .stream_loader_controller
+            .fetch_next_and_wait(request_len, 0);
+        self.preload_buffer_nudge_at = Some(now + PRELOAD_BUFFER_NUDGE);
+    }
+
+    fn maybe_start_next_preload(&mut self) -> bool {
+        if self.preload_loading.is_some()
+            || self.preload_pending.is_empty()
+            || matches!(
+                self.state,
+                PlayerState::Loading { .. } | PlayerState::Stopped | PlayerState::Invalid
+            )
+        {
+            return false;
+        }
+        while let Some((uri, _)) = self.preload_pending.front() {
+            if self.is_current_track(uri)
+                || self.preloaded.iter().any(|entry| entry.track_id == *uri)
+            {
+                self.preload_pending.pop_front();
+            } else {
+                break;
+            }
+        }
+        let Some(&(_, local)) = self.preload_pending.front() else {
+            return false;
+        };
+        if !local {
+            let now = Instant::now();
+            if !self.state.is_playing() && !self.preloaded.is_empty() {
+                return false;
+            }
+            if self.session.audio_key().is_cooling_off() {
+                return false;
+            }
+            if self.preload_next_at.is_some_and(|at| now < at) {
+                return false;
+            }
+            if self.preload_full_buffer
+                && self
+                    .preloaded
+                    .iter()
+                    .any(|entry| needs_full_buffer(entry, now))
+            {
+                return false;
+            }
+        }
+        let Some((track_id, local)) = self.preload_pending.pop_front() else {
+            return false;
+        };
+        let loader = self.load_track(track_id.clone(), 0);
+        self.preload_loading = Some(PreloadLoading {
+            track_id,
+            loader: Box::pin(loader),
+            local,
+        });
+        true
+    }
+
     fn handle_command_preload(&mut self, track_id: SpotifyUri) {
         debug!("Preloading track");
-        let mut preload_track = true;
-        // check whether the track is already loaded somewhere or being loaded.
-        if let PlayerPreload::Loading {
-            track_id: currently_loading,
-            ..
-        }
-        | PlayerPreload::Ready {
-            track_id: currently_loading,
-            ..
-        } = &self.preload
+        if self.is_current_track(&track_id)
+            || self.preloaded.iter().any(|entry| entry.track_id == track_id)
+            || self
+                .preload_loading
+                .as_ref()
+                .is_some_and(|loading| loading.track_id == track_id)
         {
-            if *currently_loading == track_id {
-                // we're already preloading the requested track.
-                preload_track = false;
+            return;
+        }
+
+        if let Some(loading) = self.preload_loading.take() {
+            self.preload_pending
+                .retain(|(uri, _)| *uri != loading.track_id);
+            self.preload_pending
+                .push_front((loading.track_id, loading.local));
+        }
+
+        self.preload_pending.retain(|(uri, _)| *uri != track_id);
+        let local = self.is_locally_available(&track_id);
+        self.preload_pending.push_front((track_id, local));
+        self.preload_pending.truncate(MAX_PRELOADED_TRACKS);
+        self.maybe_start_next_preload();
+    }
+
+    fn handle_command_preload_targets(&mut self, tracks: Vec<SpotifyUri>, full_buffer: bool) {
+        let mut desired = Vec::with_capacity(tracks.len().min(MAX_PRELOADED_TRACKS));
+        for uri in tracks {
+            if self.is_current_track(&uri) || desired.contains(&uri) {
+                continue;
+            }
+            desired.push(uri);
+            if desired.len() >= MAX_PRELOADED_TRACKS {
+                break;
+            }
+        }
+
+        let became_full_buffer = full_buffer && !self.preload_full_buffer;
+        self.preload_full_buffer = full_buffer;
+        if became_full_buffer {
+            self.preload_buffer_nudge_at = None;
+        }
+
+        let mut retained = Vec::with_capacity(desired.len());
+        let existing = mem::take(&mut self.preloaded);
+        for entry in existing {
+            if desired.contains(&entry.track_id) {
+                retained.push(entry);
             } else {
-                // we're preloading something else - cancel it.
-                self.preload = PlayerPreload::None;
+                discard_preloaded(entry);
             }
         }
+        retained.sort_by_key(|entry| {
+            desired
+                .iter()
+                .position(|uri| *uri == entry.track_id)
+                .unwrap_or(usize::MAX)
+        });
+        self.preloaded = retained;
 
-        if let PlayerState::Playing {
-            track_id: current_track_id,
-            ..
-        }
-        | PlayerState::Paused {
-            track_id: current_track_id,
-            ..
-        }
-        | PlayerState::EndOfTrack {
-            track_id: current_track_id,
-            ..
-        } = &self.state
+        if self
+            .preload_loading
+            .as_ref()
+            .is_some_and(|loading| !desired.contains(&loading.track_id))
         {
-            if *current_track_id == track_id {
-                // we already have the requested track loaded.
-                preload_track = false;
+            self.preload_loading = None;
+        }
+
+        self.preload_pending.clear();
+        for uri in desired {
+            let already_ready = self.preloaded.iter().any(|entry| entry.track_id == uri);
+            let already_loading = self
+                .preload_loading
+                .as_ref()
+                .is_some_and(|loading| loading.track_id == uri);
+            if !already_ready && !already_loading {
+                let local = self.is_locally_available(&uri);
+                self.preload_pending.push_back((uri, local));
             }
         }
 
-        // schedule the preload of the current track if desired.
-        if preload_track {
-            let loader = self.load_track(track_id.clone(), 0);
-            self.preload = PlayerPreload::Loading {
-                track_id,
-                loader: Box::pin(loader),
-            }
-        }
+        self.pump_preload_buffer();
+        self.maybe_start_next_preload();
     }
 
     fn handle_command_seek(&mut self, position_ms: u32) -> PlayerResult {
@@ -3897,6 +4137,11 @@ impl PlayerInternal {
 
             PlayerCommand::Preload { track_id } => self.handle_command_preload(track_id),
 
+            PlayerCommand::PreloadTargets {
+                tracks,
+                full_buffer,
+            } => self.handle_command_preload_targets(tracks, full_buffer),
+
             PlayerCommand::Seek(position_ms) => self.handle_command_seek(position_ms)?,
 
             PlayerCommand::Play => self.handle_play(),
@@ -3965,9 +4210,9 @@ impl PlayerInternal {
                     info!("bitrate is now {bitrate:?}, from the next track");
                     self.config.bitrate = bitrate;
                     // What was preloaded was fetched at the old quality, and
-                    // keeping it would silently undo the change for exactly one
-                    // track — the next one, which is the one this was asked for.
-                    self.preload = PlayerPreload::None;
+                    // keeping it would silently undo the change for the tracks
+                    // already warmed up, which is what this was asked for.
+                    self.clear_preloads();
                 }
             }
 
@@ -4156,6 +4401,7 @@ impl PlayerInternal {
 impl Drop for PlayerInternal {
     fn drop(&mut self) {
         debug!("drop PlayerInternal[{}]", self.player_id);
+        self.clear_preloads();
 
         let handles: Vec<thread::JoinHandle<()>> = {
             // waiting for the thread while holding the mutex would result in a deadlock
@@ -4190,6 +4436,14 @@ impl fmt::Debug for PlayerCommand {
             PlayerCommand::Preload { track_id } => {
                 f.debug_tuple("Preload").field(&track_id).finish()
             }
+            PlayerCommand::PreloadTargets {
+                tracks,
+                full_buffer,
+            } => f
+                .debug_tuple("PreloadTargets")
+                .field(&tracks.len())
+                .field(&full_buffer)
+                .finish(),
             PlayerCommand::Play => f.debug_tuple("Play").finish(),
             PlayerCommand::Pause => f.debug_tuple("Pause").finish(),
             PlayerCommand::Stop => f.debug_tuple("Stop").finish(),

@@ -199,6 +199,16 @@ const FIRST_COOL_OFF: Duration = Duration::from_secs(3);
 const MAX_COOL_OFF: Duration = Duration::from_secs(30);
 
 impl AudioKeyManager {
+    /// LOCAL PATCH: whether the session is currently in a cool-off after an
+    /// audio-key refusal, so speculative preloads can hold back.
+    pub fn is_cooling_off(&self) -> bool {
+        self.lock(|inner| {
+            inner
+                .cool_off_until
+                .is_some_and(|until| until > Instant::now())
+        })
+    }
+
     pub(crate) fn dispatch(&self, cmd: PacketType, mut data: Bytes) -> Result<(), Error> {
         // LOCAL PATCH: `split_to` and `read_u32` panic under four bytes; see
         // the key below.

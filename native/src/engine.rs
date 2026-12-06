@@ -21,7 +21,7 @@ use librespot_playback::{
 };
 use crate::events::{self, EndReason, EventService, Listen};
 use once_cell::sync::OnceCell;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::runtime::Runtime;
@@ -869,6 +869,23 @@ pub fn set_network_gone(gone: bool) {
     }
 }
 
+/// Told by the app's network watch whether the active connection is an
+/// unmetered Wi-Fi network. Only unmetered Wi-Fi ramps preloading past one song.
+pub fn set_unmetered_wifi(unmetered_wifi: bool) {
+    if UNMETERED_WIFI.swap(unmetered_wifi, Ordering::SeqCst) != unmetered_wifi {
+        log::info!(
+            "preload network: {}",
+            if unmetered_wifi {
+                "unmetered wifi"
+            } else {
+                "metered/non-wifi (capped at 1)"
+            }
+        );
+        PRELOAD_EPOCH.fetch_add(1, Ordering::SeqCst);
+        reconcile_preloads_now(!unmetered_wifi);
+    }
+}
+
 /// How long a handshake may take before it is given up as going nowhere.
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(15);
 const HANDSHAKE_TIMED_OUT: &str = "the handshake timed out";
@@ -1010,8 +1027,9 @@ fn spawn_event_forwarder(
 ) {
     let mut events = player.get_player_event_channel();
     rt.spawn(async move {
-        // The track whose successor has already been fetched.
-        let mut preloaded: Option<String> = None;
+        let mut current_play_id: Option<u64> = None;
+        let mut last_tick: Option<(String, u32, std::time::Instant)> = None;
+        let mut last_sent: Option<(u64, String, Vec<String>, bool)> = None;
 
         while let Some(event) = events.recv().await {
             let live = GENERATION.load(Ordering::SeqCst);
@@ -1025,9 +1043,38 @@ fn spawn_event_forwarder(
             }
 
             match &event {
-                PlayerEvent::Playing { .. } => LOCAL_PLAYING.store(true, Ordering::SeqCst),
+                PlayerEvent::Playing {
+                    track_id,
+                    play_request_id,
+                    position_ms,
+                } => {
+                    LOCAL_PLAYING.store(true, Ordering::SeqCst);
+                    let uri = uri_string(track_id);
+                    if current_play_id != Some(*play_request_id) {
+                        current_play_id = Some(*play_request_id);
+                        if let Ok(mut settled) = SETTLED_URI.lock() {
+                            *settled = None;
+                        }
+                        last_sent = None;
+                    }
+                    last_tick = Some((uri, *position_ms, std::time::Instant::now()));
+                }
                 PlayerEvent::Paused { .. } | PlayerEvent::Stopped { .. } => {
-                    LOCAL_PLAYING.store(false, Ordering::SeqCst)
+                    LOCAL_PLAYING.store(false, Ordering::SeqCst);
+                    last_tick = None;
+                }
+                PlayerEvent::Loading { play_request_id, .. } => {
+                    current_play_id = Some(*play_request_id);
+                    if let Ok(mut settled) = SETTLED_URI.lock() {
+                        *settled = None;
+                    }
+                    last_sent = None;
+                    last_tick = None;
+                }
+                PlayerEvent::Seeked { .. }
+                | PlayerEvent::PositionCorrection { .. }
+                | PlayerEvent::Unavailable { .. } => {
+                    last_tick = None;
                 }
                 _ => {}
             }
@@ -1041,14 +1088,8 @@ fn spawn_event_forwarder(
                 track_started(&uri_string(track_id));
             }
 
-            // A track loaded again is a new chance at its successor: the same
-            // song twice in a row in the queue, or one played again, would
-            // otherwise never have the track after it warmed up.
-            if let PlayerEvent::Loading { .. } = &event {
-                preloaded = None;
-            }
-
-            // Warm up the next track — but not the instant this one starts.
+            // Warm up upcoming tracks in stages — but not the instant this one
+            // starts.
             //
             // Preloading on the first note meant a run of skips fired a burst
             // of audio-key requests, Spotify refused them ("error audio key"),
@@ -1064,9 +1105,36 @@ fn spawn_event_forwarder(
             } = &event
             {
                 let uri = uri_string(track_id);
-                if *position_ms > PRELOAD_AFTER_MS && preloaded.as_deref() != Some(&uri) {
-                    preload_after(&player, &uri);
-                    preloaded = Some(uri);
+                let now = std::time::Instant::now();
+                if LOCAL_PLAYING.load(Ordering::SeqCst) {
+                    if let Some((prev_uri, prev_pos, prev_at)) = &last_tick {
+                        if prev_uri == &uri && *position_ms > *prev_pos {
+                            let pos_delta = (*position_ms - *prev_pos) as u64;
+                            let wall_delta = now.duration_since(*prev_at).as_millis() as u64;
+                            if pos_delta <= 5_000 {
+                                QUEUE_PLAYED_MS.fetch_add(
+                                    pos_delta.min(wall_delta.saturating_add(500)),
+                                    Ordering::SeqCst,
+                                );
+                            }
+                        }
+                    }
+                    last_tick = Some((uri.clone(), *position_ms, now));
+                }
+
+                if *position_ms > PRELOAD_AFTER_MS {
+                    if let Ok(mut settled) = SETTLED_URI.lock() {
+                        *settled = Some(uri.clone());
+                    }
+                    let epoch = PRELOAD_EPOCH.load(Ordering::SeqCst);
+                    let targets = desired_preload_uris(&uri);
+                    let full_buffer = UNMETERED_WIFI.load(Ordering::SeqCst);
+                    if last_sent.as_ref()
+                        != Some(&(epoch, uri.clone(), targets.clone(), full_buffer))
+                    {
+                        send_preload_targets(&player, &targets, full_buffer);
+                        last_sent = Some((epoch, uri, targets, full_buffer));
+                    }
                 }
             }
 
@@ -1152,6 +1220,7 @@ pub fn set_bitrate(bitrate_kbps: i32) -> EngineResult<()> {
     if let Some(bundle) = engine.bundle.as_ref() {
         bundle.player.set_bitrate(bitrate);
     }
+    PRELOAD_EPOCH.fetch_add(1, Ordering::SeqCst);
     Ok(())
 }
 
@@ -1970,12 +2039,40 @@ static CONTEXT_URI: Mutex<String> = Mutex::new(String::new());
 
 /// The queue as the app handed it over, in play order.
 ///
-/// Kept so the engine can fetch the next track before it is asked for; see
-/// [`preload_after`].
+/// Kept so the engine can warm up upcoming tracks ahead of playback; see
+/// [`desired_preload_uris`].
 static QUEUE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Where in [`QUEUE`] playback was last known to be; see [`queue_position`].
 static QUEUE_AT: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether the active link is an unmetered Wi-Fi connection.
+///
+/// Defaults to `false` until Android reports an unmetered Wi-Fi link so metered
+/// connections never preload more than one song ahead by assumption.
+static UNMETERED_WIFI: AtomicBool = AtomicBool::new(false);
+
+/// Repeat state mirrored from [`set_repeat`] so preloading respects repeat-one
+/// and wraps around on repeat-all.
+static REPEAT_CONTEXT: AtomicBool = AtomicBool::new(false);
+static REPEAT_TRACK: AtomicBool = AtomicBool::new(false);
+
+/// Cumulative active playback time on the current queue, in milliseconds.
+static QUEUE_PLAYED_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Incremented whenever network, repeat, bitrate, or queue order changes so the
+/// event forwarder re-evaluates preload targets on the next tick.
+static PRELOAD_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Track URI whose playback has crossed [`PRELOAD_AFTER_MS`].
+static SETTLED_URI: Mutex<Option<String>> = Mutex::new(None);
+
+/// Maximum number of upcoming tracks preloaded ahead of the current track.
+const MAX_PRELOAD_TRACKS: usize = 5;
+
+/// Cumulative active queue playback thresholds (in seconds) that unlock stages
+/// 2..=5 on unmetered Wi-Fi (`0s -> 1, 1m -> 2, 3m -> 3, 6m -> 4, 10m -> 5`).
+const PRELOAD_STAGE_SECS: [u64; 4] = [60, 180, 360, 600];
 
 /// How much of the phone the cached audio may take: 512 MB.
 const AUDIO_CACHE_LIMIT: u64 = 512 * 1024 * 1024;
@@ -2029,25 +2126,103 @@ pub const PREMIUM_REQUIRED: &str = "premium account required";
 /// stays on has its successor in hand before they think of skipping it.
 const PRELOAD_AFTER_MS: u32 = 1_500;
 
-/// Warms up the track after `uri`, so a skip does not start from nothing.
-///
-/// librespot preloads on its own, but only in the last thirty seconds of a
-/// track — that is for gapless playback, and it does nothing for someone
-/// skipping. Between the tap and the first sound there was most of a second of
-/// audio key and first chunk; fetched now, while the current track plays, the
-/// skip has them already.
-fn preload_after(player: &Player, uri: &str) {
-    let next = {
-        let Ok(queue) = QUEUE.lock() else { return };
-        let Some(position) = queue_position(&queue, uri) else {
-            return;
-        };
-        QUEUE_AT.store(position, Ordering::SeqCst);
-        queue.get(position + 1).cloned()
+fn preload_depth(queue_played_secs: u64, unmetered_wifi: bool, repeat_track: bool) -> usize {
+    if repeat_track {
+        return 0;
+    }
+    if !unmetered_wifi {
+        return 1;
+    }
+    let stage = 1 + PRELOAD_STAGE_SECS
+        .iter()
+        .filter(|&&threshold| queue_played_secs >= threshold)
+        .count();
+    stage.min(MAX_PRELOAD_TRACKS)
+}
+
+fn upcoming_preload_uris(
+    queue: &[String],
+    position: usize,
+    depth: usize,
+    repeat_context: bool,
+) -> Vec<String> {
+    if queue.is_empty() || position >= queue.len() || depth == 0 {
+        return Vec::new();
+    }
+    let current = &queue[position];
+    let mut upcoming = Vec::with_capacity(depth);
+    let max_steps = if repeat_context {
+        queue.len() - 1
+    } else {
+        queue.len() - 1 - position
     };
-    let Some(next) = next else { return };
-    if let Ok(parsed) = SpotifyUri::from_uri(&next) {
-        player.preload(parsed);
+    for offset in 1..=max_steps {
+        let idx = (position + offset) % queue.len();
+        let candidate = &queue[idx];
+        if candidate != current && !upcoming.iter().any(|seen| seen == candidate) {
+            upcoming.push(candidate.clone());
+            if upcoming.len() >= depth {
+                break;
+            }
+        }
+    }
+    upcoming
+}
+
+/// Computes the staged list of upcoming URIs to warm up after `uri`.
+fn desired_preload_uris(uri: &str) -> Vec<String> {
+    let Ok(queue) = QUEUE.lock() else {
+        return Vec::new();
+    };
+    let Some(position) = queue_position(&queue, uri) else {
+        return Vec::new();
+    };
+    QUEUE_AT.store(position, Ordering::SeqCst);
+    let played_secs = QUEUE_PLAYED_MS.load(Ordering::SeqCst) / 1000;
+    let depth = preload_depth(
+        played_secs,
+        UNMETERED_WIFI.load(Ordering::SeqCst),
+        REPEAT_TRACK.load(Ordering::SeqCst),
+    );
+    upcoming_preload_uris(
+        &queue,
+        position,
+        depth,
+        REPEAT_CONTEXT.load(Ordering::SeqCst),
+    )
+}
+
+fn send_preload_targets(player: &Player, uris: &[String], full_buffer: bool) {
+    let parsed = uris
+        .iter()
+        .filter_map(|uri| SpotifyUri::from_uri(uri).ok())
+        .collect();
+    player.preload_targets(parsed, full_buffer);
+}
+
+fn reconcile_preloads_now(force_shrink: bool) {
+    let current = current_uri();
+    if current.is_empty() {
+        return;
+    }
+    if !force_shrink {
+        if !LOCAL_PLAYING.load(Ordering::SeqCst) {
+            return;
+        }
+        let settled = SETTLED_URI
+            .lock()
+            .ok()
+            .is_some_and(|guard| guard.as_deref() == Some(current.as_str()));
+        if !settled {
+            return;
+        }
+    }
+    let targets = desired_preload_uris(&current);
+    let full_buffer = UNMETERED_WIFI.load(Ordering::SeqCst);
+    if let Ok(guard) = ENGINE.try_lock() {
+        if let Some(bundle) = guard.as_ref().and_then(|engine| engine.bundle.as_ref()) {
+            send_preload_targets(&bundle.player, &targets, full_buffer);
+        }
     }
 }
 
@@ -2096,9 +2271,27 @@ pub fn load_queue(
     if let Ok(mut stored) = CONTEXT_URI.lock() {
         *stored = context_uri;
     }
-    if let Ok(mut stored) = QUEUE.lock() {
+    let same_queue = if let Ok(mut stored) = QUEUE.lock() {
+        let same = *stored == uris;
         *stored = uris.clone();
         QUEUE_AT.store(index as usize, Ordering::SeqCst);
+        same
+    } else {
+        false
+    };
+    if let Ok(mut settled) = SETTLED_URI.lock() {
+        *settled = None;
+    }
+    PRELOAD_EPOCH.fetch_add(1, Ordering::SeqCst);
+    if !same_queue {
+        QUEUE_PLAYED_MS.store(0, Ordering::SeqCst);
+        if let Ok(guard) = ENGINE.try_lock() {
+            if let Some(bundle) = guard.as_ref().and_then(|engine| engine.bundle.as_ref()) {
+                bundle
+                    .player
+                    .preload_targets(Vec::new(), UNMETERED_WIFI.load(Ordering::SeqCst));
+            }
+        }
     }
 
     // Offline there is no Connect device to hand a queue to, so there is no
@@ -2645,9 +2838,14 @@ pub fn set_queue_order(uris: Vec<String>, index: u32) -> EngineResult<()> {
         *stored = uris;
         QUEUE_AT.store(at, Ordering::SeqCst);
     }
+    PRELOAD_EPOCH.fetch_add(1, Ordering::SeqCst);
 
-    with_bundle(|e| e.spirc()?.set_queue_tracks(prev, next))?
-        .map_err(|e| format!("queue order failed: {e}"))
+    let result = with_bundle(|e| e.spirc()?.set_queue_tracks(prev, next))?
+        .map_err(|e| format!("queue order failed: {e}"));
+    if result.is_ok() {
+        reconcile_preloads_now(false);
+    }
+    result
 }
 
 pub fn set_shuffle(shuffle: bool) -> EngineResult<()> {
@@ -2656,11 +2854,18 @@ pub fn set_shuffle(shuffle: bool) -> EngineResult<()> {
 
 /// `repeat_track` takes precedence: the two are separate flags in the protocol.
 pub fn set_repeat(repeat_context: bool, repeat_track: bool) -> EngineResult<()> {
-    with_bundle(|e| {
+    REPEAT_CONTEXT.store(repeat_context, Ordering::SeqCst);
+    REPEAT_TRACK.store(repeat_track, Ordering::SeqCst);
+    PRELOAD_EPOCH.fetch_add(1, Ordering::SeqCst);
+    let result = with_bundle(|e| {
         e.spirc()?.repeat_track(repeat_track)?;
         e.spirc()?.repeat(repeat_context)
     })?
-    .map_err(|e| format!("repeat failed: {e}"))
+    .map_err(|e| format!("repeat failed: {e}"));
+    if result.is_ok() {
+        reconcile_preloads_now(repeat_track);
+    }
+    result
 }
 
 /// `volume` is the raw 0..=65535 range librespot uses.
@@ -2747,3 +2952,76 @@ pub fn shutdown() {
         engine.rt.shutdown_timeout(Duration::from_secs(2));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{preload_depth, upcoming_preload_uris};
+
+    fn uris(names: &[&str]) -> Vec<String> {
+        names.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn staged_depth_ramps_on_unmetered_wifi() {
+        let cases = [
+            (0, 1),
+            (59, 1),
+            (60, 2),
+            (179, 2),
+            (180, 3),
+            (359, 3),
+            (360, 4),
+            (599, 4),
+            (600, 5),
+            (3600, 5),
+        ];
+        for (secs, expected) in cases {
+            assert_eq!(preload_depth(secs, true, false), expected, "secs={secs}");
+        }
+    }
+
+    #[test]
+    fn metered_or_non_wifi_caps_preload_at_one() {
+        for secs in [0, 60, 180, 360, 600, 3600] {
+            assert_eq!(preload_depth(secs, false, false), 1, "secs={secs}");
+        }
+    }
+
+    #[test]
+    fn repeat_track_disables_upcoming_preloads() {
+        for unmetered in [false, true] {
+            for secs in [0, 60, 600] {
+                assert_eq!(preload_depth(secs, unmetered, true), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn upcoming_window_respects_depth_and_bounds() {
+        let q = uris(&["a", "b", "c", "d", "e", "f", "g"]);
+        assert_eq!(upcoming_preload_uris(&q, 0, 5, false), uris(&["b", "c", "d", "e", "f"]));
+        assert_eq!(upcoming_preload_uris(&q, 5, 5, false), uris(&["g"]));
+        assert_eq!(upcoming_preload_uris(&q, 6, 5, false), Vec::<String>::new());
+        assert_eq!(upcoming_preload_uris(&q, 0, 0, false), Vec::<String>::new());
+        assert_eq!(upcoming_preload_uris(&[], 0, 5, false), Vec::<String>::new());
+        assert_eq!(upcoming_preload_uris(&q, 7, 5, false), Vec::<String>::new());
+    }
+
+    #[test]
+    fn upcoming_window_wraps_on_repeat_context() {
+        let q = uris(&["a", "b", "c"]);
+        assert_eq!(upcoming_preload_uris(&q, 1, 5, true), uris(&["c", "a"]));
+        assert_eq!(upcoming_preload_uris(&q, 2, 5, true), uris(&["a", "b"]));
+
+        let single = uris(&["a"]);
+        assert_eq!(upcoming_preload_uris(&single, 0, 5, true), Vec::<String>::new());
+    }
+
+    #[test]
+    fn upcoming_window_skips_duplicates_and_current_copies() {
+        let q = uris(&["a", "b", "b", "a", "c", "d"]);
+        assert_eq!(upcoming_preload_uris(&q, 0, 3, false), uris(&["b", "c", "d"]));
+        assert_eq!(upcoming_preload_uris(&q, 4, 5, true), uris(&["d", "a", "b"]));
+    }
+}
+

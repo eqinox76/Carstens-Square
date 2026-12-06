@@ -664,6 +664,13 @@ object NativeBridge {
     fun setNetworkGone(gone: Boolean) = nativeSetNetworkGone(gone)
 
     /**
+     * Whether the active connection is unmetered Wi-Fi.
+     *
+     * Only unmetered Wi-Fi ramps multi-track preloading beyond one song ahead.
+     */
+    fun setUnmeteredWifi(unmeteredWifi: Boolean) = nativeSetUnmeteredWifi(unmeteredWifi)
+
+    /**
      * Where downloaded tracks are kept.
      *
      * Call before downloading anything, and again if the listener moves the
@@ -723,6 +730,7 @@ object NativeBridge {
     private external fun nativeIsOffline(): Boolean
     private external fun nativeSetOfflineOnly(only: Boolean)
     private external fun nativeSetNetworkGone(gone: Boolean)
+    private external fun nativeSetUnmeteredWifi(unmeteredWifi: Boolean)
     private external fun nativeSetDownloadRoot(path: String)
     private external fun nativeDownloadTrack(trackUri: String, bitrateKbps: Int): String
     private external fun nativeDownloadState(trackUri: String): String

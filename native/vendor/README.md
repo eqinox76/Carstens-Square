@@ -126,6 +126,9 @@ And a reply of the wrong size is refused rather than trusted. Upstream copies
 the key with `copy_from_slice` and reads the error code by index, both of which
 panic on a short packet, on the task that reads every packet of the session.
 
+`AudioKeyManager::is_cooling_off()` exposes whether that cool-off window is
+still active so speculative preloads hold back while Spotify is throttling keys.
+
 #### 6. `src/cache.rs`: credentials are replaced, never emptied
 
 Upstream writes the credentials file with `File::create`, which empties it
@@ -310,6 +313,23 @@ the cached file is still there at its full size; such a track then loads
 through the download path. Unlike the session's own memory of keys (see
 librespot-core, patch 5) these are written to disk, as a download's key
 already is.
+
+#### A staged pool of preloaded tracks
+
+Upstream holds a single `PlayerPreload` slot and discards it on every track
+load, seek, or preload command. `PlayerInternal` now keeps up to five
+`PreloadedTrack` entries in memory, a single `PreloadLoading` task in flight at
+a time, and an ordered `preload_pending` queue fed by `Player::preload_targets`.
+
+Starting the next track pops only that track from the pool while leaving later
+preloaded songs intact; `PlayerCommand::Preload` from Spirc prioritizes its
+track at the front of `preload_pending` without wiping the rest of the pool;
+evicted entries explicitly close their `StreamLoaderController` so stopped
+preloads do not finish streaming in the background; and non-local preloads
+serialize with a 5-second pace, respect `AudioKeyManager::is_cooling_off()`,
+and (when `full_buffer` is set on unmetered Wi-Fi) nudge `StreamLoaderController`
+one track at a time so preloaded tracks fill into the audio cache ahead of
+playback.
 
 ### Maintenance
 

@@ -100,6 +100,9 @@ class NetworkWatch(context: Context, private val scope: CoroutineScope) {
         // the moment it can only hang, and the downloads play (see engine.rs,
         // NETWORK_GONE).
         runCatching { dev.lelonio.square.nativecore.NativeBridge.setNetworkGone(!connected) }
+        runCatching {
+            dev.lelonio.square.nativecore.NativeBridge.setUnmeteredWifi(connected && isUnmeteredWifi())
+        }
         probeIfDoubtful()
         val returned = connected && lastConnected == false
         lastConnected = connected
@@ -193,6 +196,12 @@ class NetworkWatch(context: Context, private val scope: CoroutineScope) {
         capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
             !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
             !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+
+    private fun isUnmeteredWifi(): Boolean {
+        val capabilities = capabilities() ?: return false
+        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
 
     /** What the last probe of [probed] found; null before one has finished. */
     @Volatile

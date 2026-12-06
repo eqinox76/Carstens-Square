@@ -1066,6 +1066,17 @@ pub extern "system" fn Java_dev_lelonio_square_nativecore_NativeBridge_nativeSet
     engine::set_network_gone(gone == JNI_TRUE);
 }
 
+/// Whether the active network is unmetered Wi-Fi; see
+/// `engine::set_unmetered_wifi`.
+#[no_mangle]
+pub extern "system" fn Java_dev_lelonio_square_nativecore_NativeBridge_nativeSetUnmeteredWifi(
+    _env: JNIEnv,
+    _class: JClass,
+    unmetered_wifi: jboolean,
+) {
+    engine::set_unmetered_wifi(unmetered_wifi == JNI_TRUE);
+}
+
 // --------------------------------------------------------------- downloads
 
 /// Where downloads are kept. Called before anything is downloaded, and again
