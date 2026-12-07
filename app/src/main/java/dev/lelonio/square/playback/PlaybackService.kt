@@ -52,15 +52,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun redrawButtons() {
         val live = session ?: return
-        live.connectedControllers.forEach { controller ->
-            live.setMediaButtonPreferences(
-                controller,
-                browseTree.layoutFor(
-                    player,
-                    shadeAndCar = live.isMediaNotificationController(controller),
-                ),
-            )
-        }
+        browseTree.redrawControllers(live)
     }
 
     /** The countdown that is running, if one is; see SleepTimer. */

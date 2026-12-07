@@ -20,6 +20,8 @@ import dev.lelonio.square.R
 import dev.lelonio.square.SquareApplication
 import dev.lelonio.square.data.Catalog
 import dev.lelonio.square.data.CatalogTrack
+import dev.lelonio.square.data.DownloadStore
+import dev.lelonio.square.data.toCatalogTrack
 import dev.lelonio.square.nativecore.NativeBridge
 import dev.lelonio.square.ui.EXTRA_CONTEXT_LABEL
 import dev.lelonio.square.ui.EXTRA_CONTEXT_ORDERED
@@ -30,6 +32,24 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+internal const val BROWSE_TRACK_PREFIX = "sq/t/"
+internal const val BROWSE_DOWNLOAD_PREFIX = "sq/dl/"
+
+internal fun <T> paginateBrowseItems(items: List<T>, page: Int, pageSize: Int): List<T> {
+    if (items.isEmpty() || page < 0 || pageSize <= 0) return emptyList()
+    val from = (page.toLong() * pageSize.toLong()).coerceAtMost(items.size.toLong()).toInt()
+    val to = (from.toLong() + pageSize.toLong()).coerceAtMost(items.size.toLong()).toInt()
+    return items.subList(from, to)
+}
+
+internal fun splitBrowseTrackId(mediaId: String): Pair<String, String>? {
+    if (!mediaId.startsWith(BROWSE_TRACK_PREFIX)) return null
+    val body = mediaId.removePrefix(BROWSE_TRACK_PREFIX)
+    val cut = body.lastIndexOf('/')
+    if (cut <= 0 || cut >= body.lastIndex) return null
+    return body.take(cut) to body.substring(cut + 1)
+}
 
 /**
  * The browse tree Android Auto (and any other `MediaBrowser`) reads.
@@ -185,6 +205,26 @@ class MediaBrowseTree(
 
     private fun likeable(uri: String?): Boolean = uri != null && uri.startsWith("spotify:track:")
 
+    fun isShadeOrCar(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+    ): Boolean = session.isMediaNotificationController(controller) ||
+        session.isAutoCompanionController(controller)
+
+    fun redrawControllers(session: MediaSession, isLiked: Boolean? = null) {
+        val player = session.player
+        session.connectedControllers.forEach { ctrl ->
+            session.setMediaButtonPreferences(
+                ctrl,
+                layoutFor(
+                    player,
+                    shadeAndCar = isShadeOrCar(session, ctrl),
+                    isLiked = isLiked,
+                ),
+            )
+        }
+    }
+
     override fun onConnect(
         session: MediaSession,
         controller: MediaSession.ControllerInfo,
@@ -205,7 +245,7 @@ class MediaBrowseTree(
             .setMediaButtonPreferences(
                 layoutFor(
                     session.player,
-                    shadeAndCar = session.isMediaNotificationController(controller),
+                    shadeAndCar = isShadeOrCar(session, controller),
                 ),
             )
             .build()
@@ -255,15 +295,7 @@ class MediaBrowseTree(
             )
         }
         // Redrawn at once on each controller so their layouts (car vs shade) remain distinct.
-        session.connectedControllers.forEach { ctrl ->
-            session.setMediaButtonPreferences(
-                ctrl,
-                layoutFor(
-                    player,
-                    shadeAndCar = session.isMediaNotificationController(ctrl),
-                ),
-            )
-        }
+        redrawControllers(session)
         return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
     }
 
@@ -276,16 +308,7 @@ class MediaBrowseTree(
         val id = uri.substringAfterLast(':')
 
         // Redraw immediately on all connected controllers so the heart flips without latency
-        session.connectedControllers.forEach { ctrl ->
-            session.setMediaButtonPreferences(
-                ctrl,
-                layoutFor(
-                    player,
-                    shadeAndCar = session.isMediaNotificationController(ctrl),
-                    isLiked = nowLiked,
-                ),
-            )
-        }
+        redrawControllers(session, isLiked = nowLiked)
 
         scope.launch {
             val callResult = runCatching {
@@ -297,16 +320,7 @@ class MediaBrowseTree(
                 android.util.Log.w(TAG, "toggleLike remote sync failed for $id: ${ex.message}", ex)
                 app.likedStore.toggle(uri)
                 val revertedLiked = !nowLiked
-                session.connectedControllers.forEach { ctrl ->
-                    session.setMediaButtonPreferences(
-                        ctrl,
-                        layoutFor(
-                            player,
-                            shadeAndCar = session.isMediaNotificationController(ctrl),
-                            isLiked = revertedLiked,
-                        ),
-                    )
-                }
+                redrawControllers(session, isLiked = revertedLiked)
             }
 
             if (callResult.isSuccess && app.downloadSettings.downloadLikedSongs.value) {
@@ -380,13 +394,30 @@ class MediaBrowseTree(
                 browsable(ID_ROOT, strings.getString(R.string.app_name), MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
             mediaId == ID_PLAYLISTS ->
                 browsable(ID_PLAYLISTS, strings.getString(R.string.playlists), MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
+            mediaId == ID_ALBUMS ->
+                browsable(ID_ALBUMS, strings.getString(R.string.albums), MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS)
+            mediaId == ID_DOWNLOADS ->
+                browsable(ID_DOWNLOADS, strings.getString(R.string.downloads), MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
             mediaId == ID_RECENT ->
                 browsable(ID_RECENT, strings.getString(R.string.play_again), MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
-            mediaId.startsWith(TRACK_PREFIX) -> {
+            mediaId.startsWith(BROWSE_TRACK_PREFIX) -> {
                 val (parentId, trackUri) = splitTrackId(mediaId) ?: return@future notFound()
                 val track = tracksOf(parentId).firstOrNull { it.uri == trackUri } ?: return@future notFound()
                 playable(parentId, track)
             }
+            mediaId.startsWith(BROWSE_DOWNLOAD_PREFIX) -> {
+                app.downloads.load()
+                val ownerUri = mediaId.removePrefix(BROWSE_DOWNLOAD_PREFIX)
+                val label = app.downloads.labelOf(ownerUri)
+                val isAlbum = label?.kind == DownloadStore.KIND_ALBUM || ownerUri.startsWith("spotify:album:")
+                browsable(
+                    mediaId,
+                    nodeLabels[mediaId] ?: downloadContainerName(ownerUri, label).orEmpty(),
+                    if (isAlbum) MediaMetadata.MEDIA_TYPE_ALBUM else MediaMetadata.MEDIA_TYPE_PLAYLIST,
+                )
+            }
+            mediaId.startsWith("spotify:album:") ->
+                browsable(mediaId, nodeLabels[mediaId].orEmpty(), MediaMetadata.MEDIA_TYPE_ALBUM)
             else -> browsable(mediaId, nodeLabels[mediaId].orEmpty(), MediaMetadata.MEDIA_TYPE_PLAYLIST)
         }
         LibraryResult.ofItem(item, null)
@@ -406,20 +437,30 @@ class MediaBrowseTree(
 
         // Media3 hands the page through untouched; a browser that asks for one
         // and gets the whole list shows the first page repeated forever.
-        val from = (page * pageSize).coerceAtMost(children.size)
-        val to = (from + pageSize).coerceAtMost(children.size)
-        LibraryResult.ofItemList(ImmutableList.copyOf(children.subList(from, to)), params)
+        val paged = paginateBrowseItems(children, page, pageSize)
+        LibraryResult.ofItemList(ImmutableList.copyOf(paged), params)
     }
 
     private suspend fun childrenOf(parentId: String): List<MediaItem> = when {
         parentId == ID_ROOT -> listOf(
             browsable(ID_PLAYLISTS, strings.getString(R.string.playlists), MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS),
+            browsable(ID_ALBUMS, strings.getString(R.string.albums), MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS),
+            browsable(ID_DOWNLOADS, strings.getString(R.string.downloads), MediaMetadata.MEDIA_TYPE_FOLDER_MIXED),
             browsable(ID_RECENT, strings.getString(R.string.play_again), MediaMetadata.MEDIA_TYPE_FOLDER_MIXED),
         )
 
         parentId == ID_PLAYLISTS -> {
-            if (!engineReady()) emptyList() else lock.withLock {
-                Catalog.playlists().map { playlist ->
+            val playlists = if (!engineReady()) {
+                emptyList()
+            } else {
+                lock.withLock {
+                    runCatching { app.spotifyBackend.playlists() }
+                        .getOrDefault(emptyList())
+                        .filterNot { it.uri == Catalog.DJ_URI }
+                }
+            }
+            if (playlists.isNotEmpty()) {
+                playlists.map { playlist ->
                     nodeLabels[playlist.uri] = playlist.name
                     browsable(
                         playlist.uri,
@@ -428,40 +469,174 @@ class MediaBrowseTree(
                         playlist.artworkUrl?.let(Uri::parse),
                     )
                 }
+            } else {
+                downloadedContainers(includeAlbums = false, includeSingles = false)
             }
         }
+
+        parentId == ID_ALBUMS -> {
+            val albums = if (!engineReady()) {
+                emptyList()
+            } else {
+                lock.withLock {
+                    runCatching { app.gateway.savedAlbums() }
+                        .getOrNull()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: app.startupCache.readSavedAlbums().orEmpty()
+                }
+            }
+            if (albums.isNotEmpty()) {
+                albums.map { album ->
+                    nodeLabels[album.uri] = album.name
+                    browsable(
+                        album.uri,
+                        album.name,
+                        MediaMetadata.MEDIA_TYPE_ALBUM,
+                        album.artworkUrl?.let(Uri::parse),
+                    )
+                }
+            } else {
+                downloadedContainers(
+                    includeLiked = false,
+                    includePlaylists = false,
+                    includeSingles = false,
+                )
+            }
+        }
+
+        parentId == ID_DOWNLOADS -> downloadedContainers()
 
         // Local, so it answers even with no engine and no network — which is the
         // state the car is in for the first few seconds after it connects.
         parentId == ID_RECENT ->
             app.recentStore.tracks.value.map { playable(ID_RECENT, it) }
 
-        parentId.startsWith("spotify:") ->
+        parentId.startsWith(BROWSE_DOWNLOAD_PREFIX) || parentId.startsWith("spotify:") ->
             tracksOf(parentId).map { playable(parentId, it) }
 
         else -> emptyList()
     }
 
+    private suspend fun downloadedContainers(
+        includeLiked: Boolean = true,
+        includePlaylists: Boolean = true,
+        includeAlbums: Boolean = true,
+        includeSingles: Boolean = true,
+    ): List<MediaItem> {
+        app.downloads.load()
+        data class Entry(val rank: Int, val name: String, val item: MediaItem)
+        val entries = app.downloads.owners.value.entries.mapNotNull { (ownerUri, trackUris) ->
+            val downloaded = trackUris.filter {
+                app.downloads.isDownloaded(it) && app.downloads.trackOf(it) != null
+            }
+            if (downloaded.isEmpty()) return@mapNotNull null
+
+            val label = app.downloads.labelOf(ownerUri)
+            val isLiked = ownerUri == DownloadStore.LIKED || ownerUri.endsWith(":collection")
+            val isSingles = ownerUri == DownloadStore.SINGLES
+            val isAlbum = label?.kind == DownloadStore.KIND_ALBUM || ownerUri.startsWith("spotify:album:")
+            val include = when {
+                isLiked -> includeLiked
+                isSingles -> includeSingles
+                isAlbum -> includeAlbums
+                else -> includePlaylists
+            }
+            if (!include) return@mapNotNull null
+
+            val name = downloadContainerName(ownerUri, label) ?: return@mapNotNull null
+            val artwork = label?.artworkUrl
+                ?: downloaded.firstNotNullOfOrNull { app.downloads.trackOf(it)?.artworkUrl }
+            val nodeId = dlNode(ownerUri)
+            nodeLabels[nodeId] = name
+            val mediaType = if (isAlbum) {
+                MediaMetadata.MEDIA_TYPE_ALBUM
+            } else {
+                MediaMetadata.MEDIA_TYPE_PLAYLIST
+            }
+            val rank = when {
+                isLiked -> 0
+                isSingles -> 2
+                else -> 1
+            }
+            Entry(rank, name, browsable(nodeId, name, mediaType, artwork?.let(Uri::parse)))
+        }
+        return entries
+            .sortedWith(compareBy<Entry> { it.rank }.thenBy { it.name.lowercase() })
+            .map { it.item }
+    }
+
+    private fun downloadContainerName(ownerUri: String, label: DownloadStore.OwnerLabel?): String? =
+        label?.name?.takeIf { it.isNotBlank() } ?: when {
+            ownerUri == DownloadStore.LIKED || ownerUri.endsWith(":collection") ->
+                strings.getString(R.string.liked_songs)
+            ownerUri == DownloadStore.SINGLES ->
+                strings.getString(R.string.downloaded_tracks)
+            else -> null
+        }
+
+    private suspend fun downloadedTracksOf(ownerUri: String): List<CatalogTrack> {
+        app.downloads.load()
+        return app.downloads.owners.value[ownerUri]
+            .orEmpty()
+            .filter(app.downloads::isDownloaded)
+            .mapNotNull(app.downloads::trackOf)
+            .take(TRACK_LIMIT)
+    }
+
+    private suspend fun offlineDownloadedTracks(parentId: String): List<CatalogTrack> =
+        downloadedTracksOf(parentId).ifEmpty {
+            if (parentId.endsWith(":collection")) downloadedTracksOf(DownloadStore.LIKED) else emptyList()
+        }
+
     /**
      * The tracks of a node, resolved once.
      *
-     * Each track is its own access-point round trip, so the list is capped: a
-     * car screen shows a handful of rows at a time and nobody scrolls two
-     * thousand of them while driving.
+     * Capped so a car screen only loads a bounded slice rather than thousands of
+     * tracks, and falls back to downloaded or cached tracks when offline.
      */
     private suspend fun tracksOf(parentId: String): List<CatalogTrack> {
         if (parentId == ID_RECENT) return app.recentStore.tracks.value
+        if (parentId.startsWith(BROWSE_DOWNLOAD_PREFIX)) {
+            return downloadedTracksOf(parentId.removePrefix(BROWSE_DOWNLOAD_PREFIX))
+        }
         trackCache[parentId]?.let { return it }
-        if (!engineReady()) return emptyList()
+        if (!engineReady()) return offlineDownloadedTracks(parentId)
 
         return lock.withLock {
-            trackCache[parentId] ?: runCatching {
-                Catalog.tracks(Catalog.contextTrackUris(parentId).take(TRACK_LIMIT))
-            }.getOrElse {
-                android.util.Log.w(TAG, "tracks of $parentId failed: $it")
-                emptyList()
-            }.also { if (it.isNotEmpty()) trackCache[parentId] = it }
+            trackCache[parentId]?.let { return@withLock it }
+            val online = runCatching { fetchOnlineTracks(parentId) }
+                .onFailure { android.util.Log.w(TAG, "tracks of $parentId failed: $it") }
+                .getOrDefault(emptyList())
+            if (online.isNotEmpty()) {
+                trackCache[parentId] = online
+                return@withLock online
+            }
+            offlineDownloadedTracks(parentId).ifEmpty {
+                app.contextCache.read(parentId)?.tracks?.take(TRACK_LIMIT).orEmpty()
+            }
         }
+    }
+
+    private suspend fun fetchOnlineTracks(parentId: String): List<CatalogTrack> = when {
+        parentId.endsWith(":collection") -> {
+            app.pathfinderKeys.refresh()
+            app.gateway.savedTracks(0)?.tracks?.take(TRACK_LIMIT)
+                ?: if (app.webApi.isReady) {
+                    app.api.savedTracks().items.mapNotNull { saved ->
+                        saved.track
+                            .takeIf { it.isPlayable != false && it.uri.startsWith("spotify:track:") }
+                            ?.toCatalogTrack(saved.addedAt)
+                    }.take(TRACK_LIMIT)
+                } else {
+                    emptyList()
+                }
+        }
+        parentId.startsWith("spotify:playlist:") -> {
+            app.pathfinderKeys.refresh()
+            app.gateway.playlistTracks(parentId, 0)?.tracks?.take(TRACK_LIMIT)
+                ?: Catalog.tracks(Catalog.contextTrackUris(parentId).take(TRACK_LIMIT))
+        }
+        else -> Catalog.tracks(Catalog.contextTrackUris(parentId).take(TRACK_LIMIT))
     }
 
     // --- Playback -----------------------------------------------------------
@@ -537,8 +712,9 @@ class MediaBrowseTree(
                             // Only a real context can be handed to the engine as
                             // one; non-Spotify nodes (like recent tracks) are a
                             // loose list.
-                            if (parentId.startsWith("spotify:")) {
-                                putString(EXTRA_CONTEXT_URI, parentId)
+                            val contextUri = parentId.removePrefix(BROWSE_DOWNLOAD_PREFIX)
+                            if (contextUri.startsWith("spotify:")) {
+                                putString(EXTRA_CONTEXT_URI, contextUri)
                                 putBoolean(EXTRA_CONTEXT_ORDERED, true)
                             } else {
                                 putBoolean(EXTRA_CONTEXT_ORDERED, false)
@@ -587,22 +763,11 @@ class MediaBrowseTree(
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
 
-    private fun trackId(parentId: String, trackUri: String) = "$TRACK_PREFIX$parentId/$trackUri"
+    private fun dlNode(ownerUri: String) = "$BROWSE_DOWNLOAD_PREFIX$ownerUri"
 
-    /**
-     * Splits a browse id back into node and track.
-     *
-     * `/` is the separator because no Spotify URI contains one, so a playlist id
-     * can be embedded whole without escaping. Split from the *last* one, since
-     * internal node IDs themselves contain `/`.
-     */
-    private fun splitTrackId(mediaId: String): Pair<String, String>? {
-        if (!mediaId.startsWith(TRACK_PREFIX)) return null
-        val body = mediaId.removePrefix(TRACK_PREFIX)
-        val cut = body.lastIndexOf('/')
-        if (cut <= 0) return null
-        return body.take(cut) to body.substring(cut + 1)
-    }
+    private fun trackId(parentId: String, trackUri: String) = "$BROWSE_TRACK_PREFIX$parentId/$trackUri"
+
+    private fun splitTrackId(mediaId: String): Pair<String, String>? = splitBrowseTrackId(mediaId)
 
     private fun notFound(): LibraryResult<MediaItem> =
         LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE)
@@ -616,11 +781,13 @@ class MediaBrowseTree(
      * caches what it is told.
      */
     private suspend fun engineReady(): Boolean {
+        if (OfflineMode.active.value) return false
         repeat(CONNECT_TRIES) {
             if (NativeBridge.isConnected) return true
+            if (OfflineMode.active.value) return false
             delay(CONNECT_POLL_MS)
         }
-        return NativeBridge.isConnected
+        return !OfflineMode.active.value && NativeBridge.isConnected
     }
 
     private companion object {
@@ -634,8 +801,9 @@ class MediaBrowseTree(
 
         const val ID_ROOT = "sq/root"
         const val ID_PLAYLISTS = "sq/playlists"
+        const val ID_ALBUMS = "sq/albums"
+        const val ID_DOWNLOADS = "sq/downloads"
         const val ID_RECENT = "sq/recent"
-        const val TRACK_PREFIX = "sq/t/"
 
         const val TRACK_LIMIT = 100
 
