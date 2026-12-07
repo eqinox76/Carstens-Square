@@ -191,6 +191,8 @@ class MediaBrowseTree(
     ): MediaSession.ConnectionResult {
         val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
             .buildUpon()
+            .remove(SessionCommand.COMMAND_CODE_LIBRARY_SEARCH)
+            .remove(SessionCommand.COMMAND_CODE_LIBRARY_GET_SEARCH_RESULT)
             .add(SessionCommand(CMD_SHUFFLE, Bundle.EMPTY))
             .add(SessionCommand(dev.lelonio.square.data.SmartShuffle.COMMAND, Bundle.EMPTY))
             .add(SessionCommand(CMD_REPEAT, Bundle.EMPTY))
@@ -462,63 +464,6 @@ class MediaBrowseTree(
         }
     }
 
-    // --- Voice search -------------------------------------------------------
-
-    override fun onSearch(
-        session: MediaLibrarySession,
-        browser: MediaSession.ControllerInfo,
-        query: String,
-        params: LibraryParams?,
-    ): ListenableFuture<LibraryResult<Void>> = scope.future {
-        val results = search(query)
-        session.notifySearchResultChanged(browser, query, results.size, params)
-        LibraryResult.ofVoid()
-    }
-
-    override fun onGetSearchResult(
-        session: MediaLibrarySession,
-        browser: MediaSession.ControllerInfo,
-        query: String,
-        page: Int,
-        pageSize: Int,
-        params: LibraryParams?,
-    ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
-        val node = searchNode(query)
-        val items = search(query).map { playable(node, it) }
-        val from = (page * pageSize).coerceAtMost(items.size)
-        val to = (from + pageSize).coerceAtMost(items.size)
-        LibraryResult.ofItemList(ImmutableList.copyOf(items.subList(from, to)), params)
-    }
-
-    /**
-     * Search as the app's own search box runs it: the active source's, which
-     * for Spotify is the web player's gateway first and the Web API only after
-     * it. The car gets nothing rather than an error it has no way to show.
-     */
-    private suspend fun search(query: String): List<CatalogTrack> {
-        val node = searchNode(query)
-        trackCache[node]?.let { return it }
-
-        val tracks = runCatching {
-            val labels = dev.lelonio.square.backend.SearchLabels(
-                artist = strings.getString(R.string.artist),
-                album = strings.getString(R.string.album),
-                playlist = strings.getString(R.string.playlist),
-            )
-            app.activeBackend.search(query, labels, 0).tracks.take(SEARCH_LIMIT)
-        }.getOrElse {
-            android.util.Log.w(TAG, "search failed: $it")
-            emptyList()
-        }
-        if (tracks.isNotEmpty()) {
-            trackCache[node] = tracks
-            nodeLabels[node] = strings.getString(R.string.search)
-        }
-        return tracks
-    }
-
-    private fun searchNode(query: String) = "$SEARCH_PREFIX$query"
-
     // --- Playback -----------------------------------------------------------
 
     /**
@@ -590,8 +535,8 @@ class MediaBrowseTree(
                     .setExtras(
                         Bundle().apply {
                             // Only a real context can be handed to the engine as
-                            // one; a search result list is a set of tracks that
-                            // happen to be together.
+                            // one; non-Spotify nodes (like recent tracks) are a
+                            // loose list.
                             if (parentId.startsWith("spotify:")) {
                                 putString(EXTRA_CONTEXT_URI, parentId)
                                 putBoolean(EXTRA_CONTEXT_ORDERED, true)
@@ -648,8 +593,8 @@ class MediaBrowseTree(
      * Splits a browse id back into node and track.
      *
      * `/` is the separator because no Spotify URI contains one, so a playlist id
-     * can be embedded whole without escaping. Split from the *last* one: a
-     * search node carries the query, and a query may well contain a slash.
+     * can be embedded whole without escaping. Split from the *last* one, since
+     * internal node IDs themselves contain `/`.
      */
     private fun splitTrackId(mediaId: String): Pair<String, String>? {
         if (!mediaId.startsWith(TRACK_PREFIX)) return null
@@ -691,10 +636,8 @@ class MediaBrowseTree(
         const val ID_PLAYLISTS = "sq/playlists"
         const val ID_RECENT = "sq/recent"
         const val TRACK_PREFIX = "sq/t/"
-        const val SEARCH_PREFIX = "sq/q/"
 
         const val TRACK_LIMIT = 100
-        const val SEARCH_LIMIT = 30
 
         const val CONNECT_TRIES = 40
         const val CONNECT_POLL_MS = 250L

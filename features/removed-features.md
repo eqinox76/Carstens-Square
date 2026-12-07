@@ -58,3 +58,7 @@ This fork strips upstream Square down to a minimal build tailored for a single *
 - **Removed:**
   - Ko-fi "Support development" tile in [`SettingsScreen`](../app/src/main/java/dev/lelonio/square/ui/settings/SettingsScreen.kt) (`SettingsIndex` / `SupportTile`), the Ko-fi row under "Developed by" in `SettingsPage.About`, `KOFI_URL`, and the `support_development` string.
 - **Kept:** Developer GitHub attribution row and Help/Feedback links in `SettingsPage.About`.
+
+## 10. Android Auto Voice & Browse Search
+- **Removed:** `MediaBrowseTree.onSearch`, `onGetSearchResult`, `search`, `searchNode`, `SEARCH_PREFIX`/`SEARCH_LIMIT`, and `COMMAND_CODE_LIBRARY_SEARCH`/`COMMAND_CODE_LIBRARY_GET_SEARCH_RESULT` advertisement in `onConnect`.
+- **Kept:** In-app Search tab, Android Auto browse tree, transport controls, Shuffle/Like/Radio custom buttons, and playback resumption.
