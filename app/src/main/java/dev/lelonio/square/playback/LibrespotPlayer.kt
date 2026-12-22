@@ -185,6 +185,7 @@ class LibrespotPlayer(
             (context.applicationContext as? dev.lelonio.square.SquareApplication)
                 ?.preferences?.pauseForOtherApps?.value != false
         },
+        isPlaying = { wantPlay || playWhenReady },
     )
 
     /** Volume before ducking, so it can be put back exactly. */
@@ -1559,6 +1560,7 @@ class LibrespotPlayer(
         this.positionMs = if (playing) audiblePosition(positionMs) else positionMs
         playWhenReady = playing
         wantPlay = playing
+        if (!playing) focus.onPlaybackPaused()
         playbackState = Player.STATE_READY
         onQueueChanged()
         invalidateState()
@@ -2019,6 +2021,7 @@ class LibrespotPlayer(
                     if (!reconnecting && !deviceGone) wantPlay = false
                     playbackState = Player.STATE_READY
                     playWhenReady = false
+                    if (!reconnecting && !deviceGone) focus.onPlaybackPaused()
                     // A pause is not a stall.
                     handler.removeCallbacks(stallWatch)
                     if (!seekInFlight) positionMs = eventPositionMs
@@ -2070,6 +2073,7 @@ class LibrespotPlayer(
                 if (!reconnecting && !deviceGone) wantPlay = false
                 playbackState = Player.STATE_IDLE
                 playWhenReady = false
+                if (!reconnecting && !deviceGone) focus.onPlaybackPaused()
                 engineStopped = true
                 onPlaybackActive(false)
             }
