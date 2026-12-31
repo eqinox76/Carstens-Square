@@ -320,4 +320,30 @@ object Catalog {
         val first = playlists().firstOrNull() ?: error("nessuna playlist trovata nell'account")
         return tracks(contextTrackUris(first.uri).take(limit))
     }
+
+    /** Tracks hidden per playlist URI via Spotify's `playcontextbans` collection. */
+    suspend fun hiddenTracks(): Map<String, Set<String>> = withContext(Dispatchers.IO) {
+        parseHiddenTracks(NativeBridge.hiddenTracks())
+    }
+
+    /** Hides or unhides a track within a Spotify playlist via `playcontextbans`. */
+    suspend fun setTrackHidden(contextUri: String, trackUri: String, hidden: Boolean) =
+        withContext(Dispatchers.IO) {
+            NativeBridge.setTrackHidden(contextUri, trackUri, hidden)
+        }
+}
+
+internal fun parseHiddenTracks(raw: String): Map<String, Set<String>> {
+    val array = runCatching { Json.parseToJsonElement(raw) as? JsonArray }.getOrNull()
+        ?: return emptyMap()
+    val grouped = mutableMapOf<String, MutableSet<String>>()
+    for (element in array) {
+        val obj = element as? JsonObject ?: continue
+        val contextUri = obj["contextUri"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+            ?: continue
+        val trackUri = obj["trackUri"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+            ?: continue
+        grouped.getOrPut(contextUri) { linkedSetOf() }.add(trackUri)
+    }
+    return grouped
 }

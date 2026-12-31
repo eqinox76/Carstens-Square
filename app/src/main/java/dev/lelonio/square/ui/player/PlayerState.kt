@@ -125,6 +125,7 @@ fun dev.lelonio.square.data.RemotePlayback.asPlaybackState(on: String) = Playbac
         else -> Player.REPEAT_MODE_OFF
     },
     source = on,
+    contextUri = contextUri.ifEmpty { null },
 )
 
 /**

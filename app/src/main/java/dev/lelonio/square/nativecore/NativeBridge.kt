@@ -238,6 +238,13 @@ object NativeBridge {
     /** Takes an item out of a playlist the same way; for local files. Blocking. */
     fun removeFromPlaylist(playlistUri: String, itemUri: String) = nativeRemoveFromPlaylist(playlistUri, itemUri)
 
+    /** JSON array of `{"contextUri": ..., "trackUri": ...}` for Spotify `playcontextbans`. Blocking. */
+    fun hiddenTracks(): String = nativeHiddenTracks()
+
+    /** Hides or unhides [trackUri] in [contextUri] via Spotify `playcontextbans`. Blocking. */
+    fun setTrackHidden(contextUri: String, trackUri: String, hidden: Boolean) =
+        nativeSetTrackHidden(contextUri, trackUri, hidden)
+
     /**
      * How long a track the listener changes away from dissolves into the one
      * they asked for, in milliseconds. Zero cuts, as it always did.
@@ -727,6 +734,8 @@ object NativeBridge {
     private external fun nativeTracksMetadata(urisJson: String): String
     private external fun nativeLyrics(trackUri: String): String
     private external fun nativeCanvas(trackUri: String): String
+    private external fun nativeHiddenTracks(): String
+    private external fun nativeSetTrackHidden(contextUri: String, trackUri: String, hidden: Boolean)
     private external fun nativeIsOffline(): Boolean
     private external fun nativeSetOfflineOnly(only: Boolean)
     private external fun nativeSetNetworkGone(gone: Boolean)

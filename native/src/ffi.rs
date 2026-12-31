@@ -1214,3 +1214,38 @@ pub extern "system" fn Java_dev_lelonio_square_nativecore_NativeBridge_nativeDjP
     let uris: Vec<String> = serde_json::from_str(&json).unwrap_or_default();
     guard(&mut env, "DjPrepare", || dj::prepare(&uris));
 }
+
+#[no_mangle]
+pub extern "system" fn Java_dev_lelonio_square_nativecore_NativeBridge_nativeHiddenTracks(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    guard_string(&mut env, "HiddenTracks", || catalog::hidden_tracks())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_lelonio_square_nativecore_NativeBridge_nativeSetTrackHidden(
+    mut env: JNIEnv,
+    _class: JClass,
+    context_uri: JString,
+    track_uri: JString,
+    hidden: jboolean,
+) {
+    let context = match read_string(&mut env, &context_uri) {
+        Ok(value) => value,
+        Err(message) => {
+            let _ = env.throw_new(EXCEPTION, message);
+            return;
+        }
+    };
+    let track = match read_string(&mut env, &track_uri) {
+        Ok(value) => value,
+        Err(message) => {
+            let _ = env.throw_new(EXCEPTION, message);
+            return;
+        }
+    };
+    guard(&mut env, "SetTrackHidden", || {
+        catalog::set_track_hidden(&context, &track, hidden == JNI_TRUE)
+    });
+}

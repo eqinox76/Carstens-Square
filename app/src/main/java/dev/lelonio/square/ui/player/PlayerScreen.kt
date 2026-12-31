@@ -123,6 +123,7 @@ import com.adamglin.phosphoricons.bold.Waveform
 import com.adamglin.phosphoricons.fill.TextAa
 import com.adamglin.phosphoricons.regular.TextAa
 import com.adamglin.phosphoricons.fill.Heart
+import com.adamglin.phosphoricons.fill.MinusCircle
 import com.adamglin.phosphoricons.fill.Pause
 import com.adamglin.phosphoricons.fill.Play
 import com.adamglin.phosphoricons.fill.SkipBack
@@ -130,6 +131,7 @@ import com.adamglin.phosphoricons.fill.SkipForward
 import com.adamglin.phosphoricons.regular.CaretDown
 import com.adamglin.phosphoricons.regular.Devices
 import com.adamglin.phosphoricons.regular.Heart
+import com.adamglin.phosphoricons.regular.MinusCircle
 import com.adamglin.phosphoricons.regular.Check
 import com.adamglin.phosphoricons.regular.Plus
 import com.adamglin.phosphoricons.regular.Broadcast
@@ -387,6 +389,10 @@ fun PlayerScreen(
     inLikedSongs: Boolean = false,
     /** Direct toggle for Liked Songs ("Tus me gusta"). */
     onToggleLike: (() -> Unit)? = null,
+    /** Whether this track is hidden in the current playlist context. */
+    isDisliked: Boolean = false,
+    /** Hides or unhides this track in the current playlist context. */
+    onToggleDislike: (() -> Unit)? = null,
     /** Starts a station from the current track; null where there is none. */
     onRadio: (() -> Unit)? = null,
     /** The playlist picker's state, shown in the panel rather than as a sheet. */
@@ -1604,6 +1610,23 @@ fun PlayerScreen(
                                             PhosphorIcons.Regular.Broadcast,
                                             contentDescription = stringResource(R.string.radio),
                                             tint = panelTint(false),
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                                if (onToggleDislike != null) {
+                                    Spacer(Modifier.size(8.dp))
+                                    RoundGlassButton(
+                                        backdrop = lowerBackdrop,
+                                        size = 40.dp,
+                                        onClick = onToggleDislike,
+                                    ) {
+                                        Icon(
+                                            if (isDisliked) PhosphorIcons.Fill.MinusCircle else PhosphorIcons.Regular.MinusCircle,
+                                            contentDescription = stringResource(
+                                                if (isDisliked) R.string.show_in_playlist else R.string.hide_in_playlist,
+                                            ),
+                                            tint = if (isDisliked) SavedInk else panelTint(false),
                                             modifier = Modifier.size(20.dp),
                                         )
                                     }

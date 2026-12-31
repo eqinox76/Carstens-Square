@@ -241,6 +241,8 @@ fun PlaylistScreen(
     onToggleDownload: () -> Unit = {},
     /** False where a download makes no sense: the local files shelf, YouTube. */
     canDownload: Boolean = false,
+    /** Track URIs hidden in this playlist via Spotify `playcontextbans`. */
+    hiddenTracks: Set<String> = emptySet(),
     /**
      * No connection, so only what is on the phone can be played.
      *
@@ -385,6 +387,8 @@ fun PlaylistScreen(
             // upside down is exactly what "descending" means there too.
             .let { if (shownDescending) it.reversed() else it }
     }
+    val playable = remember(visible, hiddenTracks) { playableTracksFor(visible, hiddenTracks) }
+    val playAsContext = asContext && hiddenTracks.isEmpty()
 
     // Taken from *this* screen's cover, not from whatever is playing. The two
     // are usually different things, and colouring an album page after an
@@ -655,8 +659,8 @@ fun PlaylistScreen(
                 topPadding = topPadding,
                 searching = searching,
                 onBack = onBack,
-                onPlay = { visible.takeIf { it.isNotEmpty() }?.let { onPlayInOrder(it, asContext) } },
-                onShuffle = { visible.takeIf { it.isNotEmpty() }?.let(onShuffle) },
+                onPlay = { playable.takeIf { it.isNotEmpty() }?.let { onPlayInOrder(it, playAsContext) } },
+                onShuffle = { playable.takeIf { it.isNotEmpty() }?.let(onShuffle) },
                 onToggleSearch = {
                     searching = !searching
                     if (!searching) query = ""
@@ -706,9 +710,9 @@ fun PlaylistScreen(
             onBack = onBack,
             mixOn = mixed,
             onPlay = {
-                visible.takeIf { it.isNotEmpty() }?.let { onPlayInOrder(it, asContext) }
+                playable.takeIf { it.isNotEmpty() }?.let { onPlayInOrder(it, playAsContext) }
             },
-            onShuffle = { visible.takeIf { it.isNotEmpty() }?.let(onShuffle) },
+            onShuffle = { playable.takeIf { it.isNotEmpty() }?.let(onShuffle) },
             onToggleSearch = {
                 searching = !searching
                 if (!searching) query = ""
@@ -978,14 +982,20 @@ fun PlaylistScreen(
                             progress = track.takeIf { it.isEpisode && !it.played && it.resumeMs > 0 && it.durationMs > 0 }
                                 ?.let { (it.resumeMs.toFloat() / it.durationMs).coerceIn(0f, 1f) },
                             isCurrent = track.uri == nowPlayingUri,
-                            onClick = { onPlay(visible, index, asContext) },
+                            onClick = {
+                                val playIndex = playableIndexFor(visible, index, hiddenTracks)
+                                if (playIndex in playable.indices) {
+                                    onPlay(playable, playIndex, playAsContext)
+                                }
+                            },
                             onMenu = { onTrackMenu(track) },
                             download = trackDownload(track),
                             // The phone's own files play offline like anything
                             // else — they were never coming over the network.
                             // A local file the playlist names and this phone
                             // does not have is greyed out, as on Spotify.
-                            unavailable = (dev.lelonio.square.data.LocalLibrary.isSpotifyLocal(track.uri) &&
+                            unavailable = track.uri in hiddenTracks ||
+                                (dev.lelonio.square.data.LocalLibrary.isSpotifyLocal(track.uri) &&
                                 track.localFile == null) ||
                                 offline &&
                                 !track.uri.startsWith("local:") &&
@@ -3630,6 +3640,19 @@ private fun compact(count: Int): String = when {
     count >= 1_000 -> "${count / 1_000}K"
     else -> count.toString()
 }
+
+internal fun playableTracksFor(
+    visible: List<CatalogTrack>,
+    hiddenTracks: Set<String>,
+): List<CatalogTrack> =
+    if (hiddenTracks.isEmpty()) visible else visible.filterNot { it.uri in hiddenTracks }
+
+internal fun playableIndexFor(
+    visible: List<CatalogTrack>,
+    index: Int,
+    hiddenTracks: Set<String>,
+): Int =
+    if (hiddenTracks.isEmpty()) index else visible.take(index).count { it.uri !in hiddenTracks }
 
 /**
  * How light a page's colour has to be, as relative luminance, for its Play

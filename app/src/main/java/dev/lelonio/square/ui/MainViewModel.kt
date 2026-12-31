@@ -2204,6 +2204,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _savedAlbums.value = emptyList()
         _savedShows.value = emptyList()
         _followedArtists.value = emptyList()
+        hiddenTracksJob?.cancel()
+        pendingHiddenOps.clear()
+        _hiddenTracks.value = emptyMap()
         _playlist.value = PlaylistState()
         _feed.value = FeedState()
         _state.value = UiState.LoggedOut
@@ -2344,6 +2347,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         loadFollowedArtists()
         loadSavedAlbums()
         loadSavedShows()
+        loadHiddenTracks()
         // Bounded: with signal and no data these calls were left hanging, and
         // the page with them, for as long as the app was open.
         runCatching {
@@ -3348,6 +3352,55 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * and stays in lockstep with the notification and car controllers.
      */
     val likedTracks: StateFlow<Set<String>> = container.likedStore.likedTracks
+
+    private val _hiddenTracks = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    val hiddenTracks: StateFlow<Map<String, Set<String>>> = _hiddenTracks.asStateFlow()
+    private var hiddenTracksJob: Job? = null
+    private val pendingHiddenOps = mutableMapOf<Pair<String, String>, Boolean>()
+
+    private fun loadHiddenTracks() {
+        if (hiddenTracksJob?.isActive == true) return
+        hiddenTracksJob = viewModelScope.launch {
+            runCatching { Catalog.hiddenTracks() }
+                .onSuccess { fetched ->
+                    var merged = fetched
+                    for ((key, hidden) in pendingHiddenOps) {
+                        merged = applyHiddenTrack(merged, key.first, key.second, hidden)
+                    }
+                    _hiddenTracks.value = merged
+                }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    android.util.Log.w(TAG, "hidden tracks unavailable: ${describe(it)}")
+                }
+        }
+    }
+
+    /** Hides or unhides [trackUri] in [contextUri] optimistically and syncs via Spotify `playcontextbans`. */
+    fun setTrackHidden(contextUri: String?, trackUri: String?, hidden: Boolean) {
+        if (contextUri == null || trackUri == null) return
+        if (!contextUri.startsWith("spotify:playlist:") || !trackUri.startsWith("spotify:track:")) return
+        val key = contextUri to trackUri
+        pendingHiddenOps[key] = hidden
+        _hiddenTracks.value = applyHiddenTrack(_hiddenTracks.value, contextUri, trackUri, hidden)
+
+        viewModelScope.launch {
+            runCatching { Catalog.setTrackHidden(contextUri, trackUri, hidden) }
+                .onSuccess {
+                    if (pendingHiddenOps[key] == hidden) {
+                        pendingHiddenOps.remove(key)
+                    }
+                }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    android.util.Log.w(TAG, "setTrackHidden failed for $trackUri in $contextUri: ${describe(it)}")
+                    if (pendingHiddenOps[key] == hidden) {
+                        pendingHiddenOps.remove(key)
+                        _hiddenTracks.value = applyHiddenTrack(_hiddenTracks.value, contextUri, trackUri, !hidden)
+                    }
+                }
+        }
+    }
 
     /**
      * Direct toggle for Liked Songs ("Tus me gusta").
@@ -6479,4 +6532,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         /** Spotify acknowledges a transfer before it has taken effect. */
         const val TRANSFER_SETTLE_MS = 700L
     }
+}
+
+internal fun applyHiddenTrack(
+    current: Map<String, Set<String>>,
+    contextUri: String,
+    trackUri: String,
+    hidden: Boolean,
+): Map<String, Set<String>> {
+    val existing = current[contextUri].orEmpty()
+    val updated = if (hidden) existing + trackUri else existing - trackUri
+    if (updated == existing) return current
+    return if (updated.isEmpty()) current - contextUri else current + (contextUri to updated)
 }

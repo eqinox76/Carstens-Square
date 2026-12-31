@@ -56,7 +56,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
+import com.adamglin.phosphoricons.fill.MinusCircle
 import com.adamglin.phosphoricons.fill.XCircle
+import com.adamglin.phosphoricons.regular.MinusCircle
 import dev.lelonio.square.ui.glass.SquareBottomBar
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.em
@@ -170,6 +172,7 @@ private data class NamingRequest(val playlist: CatalogPlaylist?)
 private data class TrackMenuRequest(
     val track: dev.lelonio.square.data.CatalogTrack,
     val removable: Boolean,
+    val contextUri: String? = null,
 )
 
 object Routes {
@@ -692,6 +695,18 @@ fun SquareApp(
     val devices by viewModel.devices.collectAsStateWithLifecycle()
     val addToPlaylist by viewModel.addToPlaylist.collectAsStateWithLifecycle()
     val trackOrders by viewModel.trackOrders.collectAsStateWithLifecycle()
+    val hiddenTracksByContext by viewModel.hiddenTracks.collectAsStateWithLifecycle()
+    val skipAfterHide: () -> Unit = {
+        if (remote != null) {
+            onRemote(RemoteConnect::next)
+        } else if (spotifyVideoOn) {
+            dev.lelonio.square.backend.spotify.SpotifyVideoMode.skip(forward = true)
+        } else {
+            onPlayerAction { p ->
+                if (p.hasNextMediaItem()) p.seekToNextMediaItem() else p.pause()
+            }
+        }
+    }
     val onboarded by viewModel.onboarded.collectAsStateWithLifecycle()
 
     // Asked for again from the settings, after it has already been finished.
@@ -1883,8 +1898,13 @@ fun SquareApp(
                                             removable = page.kind ==
                                                 MainViewModel.DetailKind.PLAYLIST &&
                                                 viewModel.canRemoveFrom(page.uri),
+                                            contextUri = page.uri?.takeIf {
+                                                page.kind == MainViewModel.DetailKind.PLAYLIST &&
+                                                    it.startsWith("spotify:playlist:")
+                                            },
                                         )
                                     },
+                                    hiddenTracks = page.uri?.let { hiddenTracksByContext[it] }.orEmpty(),
                                     storedSort = (trackOrders[page.uri] ?: viewModel.defaultTrackOrder).sort,
                                     onSortChange = { viewModel.setTrackSort(page.uri, it) },
                                     onToggleMix = viewModel::toggleMix,
@@ -2421,6 +2441,10 @@ fun SquareApp(
                                       else it.copy(surfaceTintColor = playerFilm, darkGlass = true)
                                   },
                           ) {
+                            val dislikeContext = playback.contextUri?.takeIf { it.startsWith("spotify:playlist:") }
+                            val dislikeTrack = playback.mediaId?.takeIf { it.startsWith("spotify:track:") }
+                            val isDisliked = dislikeContext != null && dislikeTrack != null &&
+                                dislikeTrack in hiddenTracksByContext[dislikeContext].orEmpty()
                             PlayerScreen(
                                 state = playerState,
                                 djSpeaking = djSpeaking,
@@ -2645,6 +2669,14 @@ fun SquareApp(
                                         )
                                     }
                                 },
+                                isDisliked = isDisliked,
+                                onToggleDislike = if (!offlineNow && dislikeContext != null && dislikeTrack != null) {
+                                    {
+                                        val hide = !isDisliked
+                                        viewModel.setTrackHidden(dislikeContext, dislikeTrack, hide)
+                                        if (hide) skipAfterHide()
+                                    }
+                                } else null,
                                 addToPlaylist = addToPlaylist,
                                 onPickPlaylist = viewModel::addToPlaylist,
                                 playlistEditAvailable = true,
@@ -3029,6 +3061,23 @@ fun SquareApp(
                         TrackSheetAction(stringResource(R.string.copy_link), PhosphorIcons.Regular.LinkSimple) {
                             trackMenu = null
                             clipboard.setText(AnnotatedString(menu.track.openLink()))
+                        }
+
+                        if (!offlineNow && menu.contextUri != null && menu.track.uri.startsWith("spotify:track:")) {
+                            val isHidden = menu.track.uri in hiddenTracksByContext[menu.contextUri].orEmpty()
+                            TrackSheetAction(
+                                stringResource(
+                                    if (isHidden) R.string.show_in_playlist else R.string.hide_in_playlist,
+                                ),
+                                if (isHidden) PhosphorIcons.Fill.MinusCircle else PhosphorIcons.Regular.MinusCircle,
+                            ) {
+                                trackMenu = null
+                                val hide = !isHidden
+                                viewModel.setTrackHidden(menu.contextUri, menu.track.uri, hide)
+                                if (hide && playback.mediaId == menu.track.uri && playback.contextUri == menu.contextUri) {
+                                    skipAfterHide()
+                                }
+                            }
                         }
 
                         if (menu.removable) {

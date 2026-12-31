@@ -1845,3 +1845,327 @@ pub fn set_playlist_cover(playlist_uri: &str, upload_token: &str) -> EngineResul
         Ok(())
     })
 }
+
+const PLAY_CONTEXT_BANS: &str = "playcontextbans";
+const COLLECTION_V2_PROTO: &str = "application/vnd.collection-v2.spotify.proto";
+const COLLECTION_PAGE_LIMIT: u64 = 500;
+const MAX_COLLECTION_PAGES: usize = 20;
+
+fn write_varint_field(out: &mut Vec<u8>, field: u32, value: u64) {
+    write_varint(out, (field as u64) << 3);
+    write_varint(out, value);
+}
+
+fn collection_v2_headers() -> http::HeaderMap {
+    let mut headers = http::HeaderMap::new();
+    let value = http::HeaderValue::from_static(COLLECTION_V2_PROTO);
+    headers.insert(http::header::CONTENT_TYPE, value.clone());
+    headers.insert(http::header::ACCEPT, value);
+    headers
+}
+
+fn encode_page_request(username: &str, set: &str, pagination_token: &str, limit: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_string_field(&mut out, 1, username);
+    write_string_field(&mut out, 2, set);
+    if !pagination_token.is_empty() {
+        write_string_field(&mut out, 3, pagination_token);
+    }
+    write_varint_field(&mut out, 4, limit);
+    out
+}
+
+fn parse_collection_item(bytes: &[u8]) -> Option<(String, String)> {
+    let mut cursor = 0usize;
+    let mut uri = String::new();
+    let mut context_uri = String::new();
+    let mut is_removed = false;
+
+    while cursor < bytes.len() {
+        let (key, next) = read_varint(bytes, cursor)?;
+        cursor = next;
+        let field = (key >> 3) as u32;
+        let wire = key & 0x7;
+        match (field, wire) {
+            (1, 2) => {
+                let (payload, next) = read_bytes(bytes, cursor)?;
+                cursor = next;
+                uri = std::str::from_utf8(payload).ok()?.to_string();
+            }
+            (3, 0) => {
+                let (value, next) = read_varint(bytes, cursor)?;
+                cursor = next;
+                is_removed = value != 0;
+            }
+            (4, 2) => {
+                let (payload, next) = read_bytes(bytes, cursor)?;
+                cursor = next;
+                context_uri = std::str::from_utf8(payload).ok()?.to_string();
+            }
+            (_, wire) => cursor = skip_field(bytes, cursor, wire)?,
+        }
+    }
+
+    if !is_removed && !context_uri.is_empty() && !uri.is_empty() {
+        Some((context_uri, uri))
+    } else {
+        None
+    }
+}
+
+fn parse_page_response(bytes: &[u8]) -> Result<(Vec<(String, String)>, String), String> {
+    let mut cursor = 0usize;
+    let mut items = Vec::new();
+    let mut next_page_token = String::new();
+
+    while cursor < bytes.len() {
+        let (key, next) = read_varint(bytes, cursor)
+            .ok_or_else(|| "truncated collection response".to_string())?;
+        cursor = next;
+        let field = (key >> 3) as u32;
+        let wire = key & 0x7;
+        match (field, wire) {
+            (1, 2) => {
+                let (payload, next) = read_bytes(bytes, cursor)
+                    .ok_or_else(|| "truncated collection item".to_string())?;
+                cursor = next;
+                if let Some(pair) = parse_collection_item(payload) {
+                    items.push(pair);
+                }
+            }
+            (2, 2) => {
+                let (payload, next) = read_bytes(bytes, cursor)
+                    .ok_or_else(|| "truncated collection page token".to_string())?;
+                cursor = next;
+                next_page_token = std::str::from_utf8(payload)
+                    .map_err(|e| format!("invalid collection page token: {e}"))?
+                    .to_string();
+            }
+            (_, wire) => {
+                cursor = skip_field(bytes, cursor, wire)
+                    .ok_or_else(|| "invalid collection response field".to_string())?;
+            }
+        }
+    }
+
+    Ok((items, next_page_token))
+}
+
+fn encode_write_ban_request(
+    username: &str,
+    context_uri: &str,
+    track_uri: &str,
+    hidden: bool,
+    now_secs: u64,
+) -> Vec<u8> {
+    // PlayContextBansItemData { item_provider = PROVIDER_CONTEXT (1) }
+    let mut ban_data = Vec::new();
+    write_varint_field(&mut ban_data, 1, 1);
+
+    // ItemData { play_context_bans_item_data = 1001 }
+    let mut item_data = Vec::new();
+    write_len_delimited(&mut item_data, 1001, &ban_data);
+
+    // CollectionItem
+    let mut item = Vec::new();
+    write_string_field(&mut item, 1, track_uri);
+    if hidden && now_secs > 0 {
+        write_varint_field(&mut item, 2, now_secs);
+    }
+    if !hidden {
+        write_varint_field(&mut item, 3, 1);
+    }
+    write_string_field(&mut item, 4, context_uri);
+    write_len_delimited(&mut item, 5, &item_data);
+
+    // WriteRequest
+    let mut req = Vec::new();
+    write_string_field(&mut req, 1, username);
+    write_string_field(&mut req, 2, PLAY_CONTEXT_BANS);
+    write_len_delimited(&mut req, 3, &item);
+    req
+}
+
+/// Every song the account hid in a playlist, as a JSON array of
+/// `{"contextUri": ..., "trackUri": ...}`.
+pub fn hidden_tracks() -> EngineResult<String> {
+    let session = with_session(|s| s.clone())?;
+    block_on(async move {
+        let username = session.username();
+        let mut hidden = Vec::new();
+        let mut token = String::new();
+        for _ in 0..MAX_COLLECTION_PAGES {
+            let body = encode_page_request(&username, PLAY_CONTEXT_BANS, &token, COLLECTION_PAGE_LIMIT);
+            let bytes = session
+                .spclient()
+                .request(
+                    &Method::POST,
+                    "/collection/v2/paging",
+                    Some(collection_v2_headers()),
+                    Some(&body),
+                )
+                .await
+                .map_err(|e| format!("collection paging failed: {e}"))?;
+            let (pairs, next_token) = parse_page_response(&bytes)?;
+            for (context_uri, track_uri) in pairs {
+                hidden.push(json!({
+                    "contextUri": context_uri,
+                    "trackUri": track_uri,
+                }));
+            }
+            if next_token.is_empty() || next_token == token {
+                log::info!("playcontextbans returned {} hidden tracks", hidden.len());
+                return Ok(Value::from(hidden).to_string());
+            }
+            token = next_token;
+        }
+        Err("Spotify kept paging hidden tracks".into())
+    })
+}
+
+/// Hides or unhides a track within a Spotify playlist via `playcontextbans`.
+pub fn set_track_hidden(context_uri: &str, track_uri: &str, hidden: bool) -> EngineResult<()> {
+    if !context_uri.starts_with("spotify:playlist:") {
+        return Err(format!("not a playlist: {context_uri}"));
+    }
+    if !track_uri.starts_with("spotify:track:") {
+        return Err(format!("not a track: {track_uri}"));
+    }
+
+    let session = with_session(|s| s.clone())?;
+    let context_uri = context_uri.to_string();
+    let track_uri = track_uri.to_string();
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+
+    block_on(async move {
+        let username = session.username();
+        let body = encode_write_ban_request(&username, &context_uri, &track_uri, hidden, now_secs);
+        session
+            .spclient()
+            .request(
+                &Method::POST,
+                "/collection/v2/write",
+                Some(collection_v2_headers()),
+                Some(&body),
+            )
+            .await
+            .map_err(|e| format!("collection write failed: {e}"))?;
+        log::info!(
+            "playcontextbans: {} track in playlist",
+            if hidden { "hid" } else { "unhid" }
+        );
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod collection_ban_tests {
+    use super::*;
+
+    fn read_varint_field(bytes: &[u8], field: u32) -> Option<u64> {
+        let mut cursor = 0usize;
+        while cursor < bytes.len() {
+            let (key, next) = read_varint(bytes, cursor)?;
+            cursor = next;
+            let wire = key & 0x7;
+            if (key >> 3) as u32 == field && wire == 0 {
+                return Some(read_varint(bytes, cursor)?.0);
+            }
+            cursor = skip_field(bytes, cursor, wire)?;
+        }
+        None
+    }
+
+    #[test]
+    fn encodes_page_request_with_and_without_token() {
+        let first = encode_page_request("alice", PLAY_CONTEXT_BANS, "", 500);
+        assert_eq!(read_first_message_field_str(&first, 1).as_deref(), Some("alice"));
+        assert_eq!(
+            read_first_message_field_str(&first, 2).as_deref(),
+            Some("playcontextbans")
+        );
+        assert_eq!(read_first_message_field_str(&first, 3), None);
+        assert_eq!(read_varint_field(&first, 4), Some(500));
+
+        let next = encode_page_request("alice", PLAY_CONTEXT_BANS, "tok-2", 500);
+        assert_eq!(read_first_message_field_str(&next, 3).as_deref(), Some("tok-2"));
+        assert_eq!(read_varint_field(&next, 4), Some(500));
+    }
+
+    #[test]
+    fn encodes_write_ban_request_for_hide_and_unhide() {
+        let hide = encode_write_ban_request(
+            "alice",
+            "spotify:playlist:dw",
+            "spotify:track:t1",
+            true,
+            1_792_000_000,
+        );
+        assert_eq!(read_first_message_field_str(&hide, 1).as_deref(), Some("alice"));
+        assert_eq!(
+            read_first_message_field_str(&hide, 2).as_deref(),
+            Some("playcontextbans")
+        );
+        let item = read_first_message_field(&hide, 3).expect("item present");
+        assert_eq!(
+            read_first_message_field_str(item, 1).as_deref(),
+            Some("spotify:track:t1")
+        );
+        assert_eq!(read_varint_field(item, 2), Some(1_792_000_000));
+        assert_eq!(read_varint_field(item, 3), None);
+        assert_eq!(
+            read_first_message_field_str(item, 4).as_deref(),
+            Some("spotify:playlist:dw")
+        );
+        let item_data = read_first_message_field(item, 5).expect("item_data present");
+        let ban_data = read_first_message_field(item_data, 1001).expect("ban_data present");
+        assert_eq!(read_varint_field(ban_data, 1), Some(1));
+
+        let show = encode_write_ban_request(
+            "alice",
+            "spotify:playlist:dw",
+            "spotify:track:t1",
+            false,
+            1_792_000_000,
+        );
+        let show_item = read_first_message_field(&show, 3).expect("item present");
+        assert_eq!(read_varint_field(show_item, 2), None);
+        assert_eq!(read_varint_field(show_item, 3), Some(1));
+        assert_eq!(
+            read_first_message_field_str(show_item, 4).as_deref(),
+            Some("spotify:playlist:dw")
+        );
+    }
+
+    #[test]
+    fn parses_page_response_filtering_removed_and_missing_context() {
+        let mut active = Vec::new();
+        write_string_field(&mut active, 1, "spotify:track:keep");
+        write_varint_field(&mut active, 2, 123);
+        write_string_field(&mut active, 4, "spotify:playlist:p1");
+
+        let mut removed = Vec::new();
+        write_string_field(&mut removed, 1, "spotify:track:gone");
+        write_varint_field(&mut removed, 3, 1);
+        write_string_field(&mut removed, 4, "spotify:playlist:p1");
+
+        let mut missing_ctx = Vec::new();
+        write_string_field(&mut missing_ctx, 1, "spotify:track:noctx");
+
+        let mut resp = Vec::new();
+        write_len_delimited(&mut resp, 1, &active);
+        write_len_delimited(&mut resp, 1, &removed);
+        write_len_delimited(&mut resp, 1, &missing_ctx);
+        write_string_field(&mut resp, 2, "next-cursor");
+
+        let (items, token) = parse_page_response(&resp).expect("valid page");
+        assert_eq!(
+            items,
+            vec![("spotify:playlist:p1".to_string(), "spotify:track:keep".to_string())]
+        );
+        assert_eq!(token, "next-cursor");
+    }
+}
